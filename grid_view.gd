@@ -1,3 +1,4 @@
+@tool
 extends Control
 
 signal cell_clicked(index: int, inspect: bool)
@@ -8,7 +9,7 @@ const EARTH_DARK := Color("#182c34")
 const ALERT := Color("#ee785e")
 const AMBER := Color("#e8ab61")
 const SELECT := Color("#e7f1ea")
-const MAX_FALL_TIME := 0.32
+const MAX_FALL_TIME := 0.62
 
 var model: Mountain
 var mode := 0
@@ -17,12 +18,18 @@ var selected := -1
 var font: Font
 var falling := PackedInt32Array()
 var falling_kinds := PackedInt32Array()
+var collapsed_cells: Dictionary[int, bool] = {}
 var fall_time := 0.0
 
 
 func _ready() -> void:
-	mouse_exited.connect(_clear_hover)
 	set_process(false)
+	if Engine.is_editor_hint():
+		model = Mountain.new()
+		font = get_theme_default_font()
+		queue_redraw()
+	else:
+		mouse_exited.connect(_clear_hover)
 
 
 func _clear_hover() -> void:
@@ -31,6 +38,8 @@ func _clear_hover() -> void:
 
 
 func _gui_input(event: InputEvent) -> void:
+	if Engine.is_editor_hint():
+		return
 	if event is InputEventMouseMotion:
 		var p := Vector2i((event.position / TILE).floor())
 		hovered = Mountain.index(p)
@@ -48,12 +57,19 @@ func show_fall(indices: PackedInt32Array, kinds: PackedInt32Array) -> void:
 		return
 	falling = indices
 	falling_kinds = kinds
+	for i in indices:
+		collapsed_cells[i] = true
 	fall_time = 0.0
 	set_process(true)
 	queue_redraw()
 
 
-func clear_fall() -> void:
+func reset_fall() -> void:
+	collapsed_cells.clear()
+	_finish_fall()
+
+
+func _finish_fall() -> void:
 	falling.clear()
 	falling_kinds.clear()
 	set_process(false)
@@ -63,7 +79,7 @@ func clear_fall() -> void:
 func _process(delta: float) -> void:
 	fall_time += delta
 	if fall_time >= MAX_FALL_TIME:
-		clear_fall()
+		_finish_fall()
 	queue_redraw()
 
 
@@ -71,6 +87,10 @@ func _draw() -> void:
 	if model == null:
 		return
 	draw_grid()
+	for i in collapsed_cells:
+		if model.material[i] == Mountain.CellKind.AIR:
+			var p := Vector2(Mountain.point(i)) * TILE
+			draw_line(p + Vector2(3, 12), p + Vector2(12, 3), Color("#89564f"))
 	for i in Mountain.COUNT:
 		var kind := model.material[i]
 		if kind == Mountain.CellKind.AIR:
@@ -161,7 +181,10 @@ func draw_disturbance_outline() -> void:
 func draw_falling() -> void:
 	var t := fall_time / MAX_FALL_TIME
 	for j in falling.size():
-		var p := Vector2(Mountain.point(falling[j])) * TILE + Vector2(0, 60.0 * t * t)
-		var color: Color = Mountain.COLORS[falling_kinds[j]]
-		color.a = 1.0 - t
+		var drift := (falling[j] % 5 - 2) * 5.0 * t
+		var p := Vector2(Mountain.point(falling[j])) * TILE + Vector2(drift, 85.0 * t * t)
+		var opacity := 1.0 - smoothstep(0.55, 1.0, t)
+		var color: Color = Mountain.COLORS[falling_kinds[j]].lerp(AMBER, 0.58)
+		color.a = opacity
 		draw_rect(Rect2(p + Vector2(2, 2), Vector2(11, 10)), color)
+		draw_rect(Rect2(p + Vector2(2, 2), Vector2(11, 10)), Color(1.0, 0.83, 0.58, opacity), false)

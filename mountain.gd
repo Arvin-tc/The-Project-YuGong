@@ -1,3 +1,4 @@
+@tool
 extends RefCounted
 
 enum CellKind { AIR, SOFT, COMPACT, GRAVEL, ROCK, BEDROCK, SUPPORT }
@@ -5,6 +6,8 @@ enum CellKind { AIR, SOFT, COMPACT, GRAVEL, ROCK, BEDROCK, SUPPORT }
 const WIDTH := 64
 const HEIGHT := 32
 const COUNT := WIDTH * HEIGHT
+const DEFAULT_CAPACITY := 1.95
+const DEFAULT_SHOCK := 0.18
 const ENTRY := Vector2i(53, 29)
 const STEPS := [Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP]
 const MATERIAL_NAMES := ["空气", "松软土壤", "紧实土壤", "碎石层", "坚硬岩层", "基岩", "支撑柱"]
@@ -17,11 +20,13 @@ const COLORS := [
 	Color("#597d78"), Color("#475665"), Color("#e7b66b")
 ]
 
+var terrain_seed := 1
+var demo_map := false
 var material := PackedInt32Array()
 var health := PackedInt32Array()
 var shock := PackedFloat32Array()
 var distance := PackedInt32Array()
-var load := PackedFloat32Array()
+var cell_load := PackedFloat32Array()
 var cell_ratio := PackedFloat32Array()
 var bond_ratio := PackedFloat32Array()
 var cut_off := PackedInt32Array()
@@ -32,8 +37,8 @@ var overloaded_count := 0
 var collapsed_count := 0
 var excavated_count := 0
 var tick := 0
-var capacity_scale := 1.95
-var shock_strength := 0.18
+var capacity_scale := DEFAULT_CAPACITY
+var shock_strength := DEFAULT_SHOCK
 var last_edit := -1
 var last_radius := 0
 
@@ -50,7 +55,7 @@ func _init() -> void:
 	health.resize(COUNT)
 	shock.resize(COUNT)
 	distance.resize(COUNT)
-	load.resize(COUNT)
+	cell_load.resize(COUNT)
 	cell_ratio.resize(COUNT)
 	bond_ratio.resize(COUNT)
 	cut_off.resize(COUNT)
@@ -63,9 +68,8 @@ static func index(p: Vector2i) -> int:
 	return p.y * WIDTH + p.x
 
 
-@warning_ignore("integer_division")
 static func point(i: int) -> Vector2i:
-	return Vector2i(i % WIDTH, i / WIDTH)
+	return Vector2i(i % WIDTH, floori(float(i) / WIDTH))
 
 
 static func is_anchor(i: int) -> bool:
@@ -83,6 +87,10 @@ func reset() -> void:
 	last_radius = 0
 	for x in WIDTH:
 		_set_cell(index(Vector2i(x, HEIGHT - 1)), CellKind.BEDROCK)
+	if not demo_map:
+		_generate_terrain()
+		recalculate()
+		return
 	# Fixed geology and an open adit make edits easy to reproduce.
 	var profile := [
 		Vector2i(3, 29), Vector2i(8, 24), Vector2i(12, 21), Vector2i(16, 16),
@@ -120,6 +128,33 @@ func reset() -> void:
 	for y in range(26, 31):
 		_set_cell(index(Vector2i(53, y)), CellKind.SUPPORT)
 	recalculate()
+
+
+func _generate_terrain() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = terrain_seed
+	var peak := rng.randi_range(22, 41)
+	var height := rng.randf_range(18.0, 26.0)
+	var noise := FastNoiseLite.new()
+	noise.seed = terrain_seed
+	noise.frequency = 0.09
+	for x in range(2, WIDTH - 2):
+		var flank := float(x - 2) / (peak - 2) if x <= peak else float(WIDTH - 3 - x) / (WIDTH - 3 - peak)
+		var relief := height * flank + 5.0 * noise.get_noise_1d(x) * sin(PI * flank)
+		var surface := HEIGHT - 1 - roundi(relief)
+		var gravel_top := 18 + roundi(4.0 * noise.get_noise_1d(x + 110))
+		for y in range(surface, HEIGHT - 1):
+			var depth := y - surface
+			var kind := CellKind.ROCK
+			if depth == 0:
+				kind = CellKind.SOFT
+			elif depth <= 2:
+				kind = CellKind.COMPACT
+			elif y >= 28:
+				kind = CellKind.BEDROCK
+			elif y >= gravel_top and y < gravel_top + 2:
+				kind = CellKind.GRAVEL
+			_set_cell(index(Vector2i(x, y)), kind)
 
 
 func _set_cell(i: int, kind: int) -> void:
@@ -171,7 +206,7 @@ func influence_radius(i: int) -> int:
 	if i < 0 or i >= COUNT or is_anchor(i) or material[i] == CellKind.AIR:
 		return 0
 	# A heavily loaded shared path still matters when alternate paths exist.
-	var carried := maxf(0.0, load[i] - WEIGHT[material[i]])
+	var carried := maxf(0.0, cell_load[i] - WEIGHT[material[i]])
 	var importance := float(cut_off[i]) + carried / 12.0
 	return clampi(1 + floori(sqrt(importance)), 1, 8)
 
@@ -191,7 +226,7 @@ func utilization(i: int) -> float:
 
 func recalculate() -> void:
 	distance.fill(-1)
-	load.fill(0.0)
+	cell_load.fill(0.0)
 	cell_ratio.fill(0.0)
 	bond_ratio.fill(0.0)
 	var order := PackedInt32Array()
@@ -213,8 +248,8 @@ func recalculate() -> void:
 	var weights := PackedFloat32Array()
 	for cursor in range(order.size() - 1, WIDTH - 1, -1):
 		var current := order[cursor]
-		load[current] += WEIGHT[material[current]]
-		cell_ratio[current] = load[current] / bearing(current)
+		cell_load[current] += WEIGHT[material[current]]
+		cell_ratio[current] = cell_load[current] / bearing(current)
 		receivers.clear()
 		strengths.clear()
 		weights.clear()
@@ -238,12 +273,12 @@ func recalculate() -> void:
 			weights.append(weight)
 			total_weight += weight
 		for j in receivers.size():
-			var transmitted := load[current] * weights[j] / total_weight
-			load[receivers[j]] += transmitted
+			var transmitted := cell_load[current] * weights[j] / total_weight
+			cell_load[receivers[j]] += transmitted
 			bond_ratio[current] = maxf(bond_ratio[current], transmitted / strengths[j])
 	for i in range(COUNT - WIDTH, COUNT):
-		load[i] += WEIGHT[material[i]]
-		cell_ratio[i] = load[i] / bearing(i)
+		cell_load[i] += WEIGHT[material[i]]
+		cell_ratio[i] = cell_load[i] / bearing(i)
 
 	connected_count = order.size() - WIDTH
 	detached_count = 0
