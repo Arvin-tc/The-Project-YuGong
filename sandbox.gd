@@ -35,6 +35,8 @@ const COMPLEX_GEOLOGY := {
 @onready var view_buttons: Array[Button] = [%Geology, %Load, %Stability, %Importance]
 
 @onready var model: Mountain = board.model
+var damage_demo_active := false
+var preview := Mountain.new()
 var tool_mode := 0
 var running := false
 var playing_demo := false
@@ -47,6 +49,9 @@ func _enter_tree() -> void:
 
 
 func _ready() -> void:
+	$Header/Explore.pressed.connect(func(): get_tree().change_scene_to_file("res://exploration.tscn"))
+	board.hover_changed.connect(_preview_build)
+	$Toolbar/DamageDemo.pressed.connect(_damage_demo)
 	%Seed.value = model.terrain_seed
 	%ShapeSelect.select(model.mountain_shape)
 	%ShapeSelect.item_selected.connect(_select_shape)
@@ -82,7 +87,7 @@ func _ready() -> void:
 	_reset()
 
 
-func get_ui_font() -> Font:
+static func get_ui_font() -> Font:
 	if OS.get_name() == "macOS":
 		var mac_font := FontFile.new()
 		if mac_font.load_dynamic_font("/System/Library/Fonts/Supplemental/Arial Unicode.ttf") == OK:
@@ -123,10 +128,13 @@ func _on_cell_clicked(i: int, inspect: bool) -> void:
 	if not inspect:
 		_stop_demo()
 		if tool_mode == 2:
-			if model.place(i, place_type.get_selected_id()):
-				event_line.text = "已放置 %s，结构已重算。" % Mountain.MATERIAL_NAMES[model.material[i]]
+			var tool := place_type.get_selected_id()
+			if model.place(i, tool):
+				event_line.text = "已完成%s · 累计用料 木 %d  石 %d  人工 %d" % [
+					place_type.get_item_text(place_type.selected), model.construction_cost.x,
+					model.construction_cost.y, model.construction_cost.z]
 			else:
-				event_line.text = "请选择一个空格来放置材料。"
+				event_line.text = model.construction_error(i, tool)
 		elif Mountain.is_anchor(i):
 			event_line.text = "底部基岩是固定地基。"
 		elif model.excavate(i, 8 if tool_mode == 1 else 1000):
@@ -141,24 +149,26 @@ func _on_cell_clicked(i: int, inspect: bool) -> void:
 
 func _step_once() -> void:
 	_stop_demo()
+	running = false
 	_advance_simulation()
 
 
 func _advance_simulation() -> void:
-	var previous := model.material
-	var removed := model.advance()
-	if not removed.is_empty():
-		var kinds := PackedInt32Array()
-		for i in removed:
-			kinds.append(previous[i])
-		board.show_fall(removed, kinds)
-		event_line.text = "第 %d 步坍塌 %d 格 · 累计 %d 格" % [
-			model.tick, removed.size(), model.collapsed_count
+	var before := model.collapsed_count
+	var moved := model.advance()
+	var broken := model.collapsed_count - before
+	if not moved.is_empty():
+		board.show_fall(moved, model.destinations)
+	if broken > 0 or not moved.is_empty():
+		event_line.text = "第 %d 步 · 新破碎 %d 格 · 下落 %d 格 · 累计破碎 %d 格" % [
+			model.tick, broken, moved.size(), model.collapsed_count
 		]
-	if playing_demo and model.detached_count == 0 and model.overloaded_count == 0:
-		event_line.text = "演示完成 · 岩台坍塌 %d 格。按 R 重置，或再次点击「演示坍塌」。" % model.collapsed_count
+	elif model.at_risk >= 0:
+		event_line.text = _warning_text()
+	elif playing_demo:
+		event_line.text = "演示完成 · %d 格已破碎。右键检查碎石，左键清理。" % model.collapsed_count
 		_stop_demo()
-	elif removed.is_empty() and not running:
+	elif not running:
 		event_line.text = "第 %d 步 · 本步没有坍塌" % model.tick
 	_refresh()
 
@@ -185,7 +195,7 @@ func _add_row(grid: GridContainer, values: Array, color: Color) -> void:
 		var label := Label.new()
 		label.text = values[column]
 		label.add_theme_color_override("font_color", color)
-		label.add_theme_font_size_override("font_size", 14)
+		label.add_theme_font_size_override("font_size", 13)
 		if column == 0:
 			label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		else:
@@ -198,7 +208,7 @@ func _setup_assessment() -> void:
 	_add_row(%Metrics, ["结构与工程", "开局", "当前"], SEA)
 	for title in ["稳定性", "失联 / 超载", "临界格", "峰值利用率", "可挖格数", "工作量", "折合硬岩"]:
 		_add_row(%Metrics, [title, "", ""], Color("#edf2e8"))
-	%Metrics.tooltip_text = "临界格的利用率为 78%～100%。峰值取接地格的承重与连接利用率最大值。\n折合硬岩按每格 60 点工作量计算，便于比较不同山体。"
+	%Metrics.tooltip_text = "临界格的利用率为 78%～100%。峰值取接地格的承重、连接与跨度利用率最大值。\n折合硬岩按每格 60 点工作量计算，便于比较不同山体。"
 	_add_row(%Materials, ["当前材料", "格数", "剩余量"], SEA)
 	%Materials.tooltip_text = "剩余量为挖除该材料所需的工作点数，含部分开挖和新放置材料。"
 	for kind in range(1, Mountain.MATERIAL_NAMES.size()):
@@ -228,6 +238,9 @@ func _update_metrics(snapshot: Mountain.Assessment, column: int) -> void:
 
 
 func _update_assessment() -> void:
+	%Note.text = "全山清除口径 · 扣除固定地基" if model.demo_map else (
+		"开局硬岩 %d 列 · 易挖连续 ≤ %d 列" % [model.hard_outcrops, model.longest_easy_run])
+	%Note.tooltip_text = "每列只统计最上方材料。工作量 ≤ 30 计为易挖，未考虑坡度与净空。统计不含固定地基。"
 	_update_metrics(model.initial_assessment, 1)
 	_update_metrics(model.assessment, 2)
 	for kind in range(1, Mountain.MATERIAL_NAMES.size()):
@@ -302,6 +315,7 @@ func _shuffle() -> void:
 
 
 func _reset() -> void:
+	damage_demo_active = false
 	running = false
 	playing_demo = false
 	time_to_step = 0.0
@@ -314,13 +328,15 @@ func _reset() -> void:
 			model.resolved_seed("shape", model.shape_seed),
 			model.resolved_seed("geology", model.geology_seed)
 		]
-		event_line.text = "山体种子 %d · 左键开挖，右键查看岩层。" % model.terrain_seed
+		event_line.text = "种子 %d · 地表硬岩 %d 列 · 陡坎 %d 处 · 易挖地表最长连续 %d 列" % [
+			model.terrain_seed, model.hard_outcrops, model.cliff_count, model.longest_easy_run]
 		if model.initial_assessment.unstable():
 			event_line.text = "种子 %d · 开局失稳，运行后可能坍塌。打开「山体评估」定位风险格。" % model.terrain_seed
 	_refresh()
 
 
-func _start_demo() -> void:
+func _prepare_demo() -> void:
+	%AssessmentToggle.button_pressed = false
 	%TerrainToggle.button_pressed = false
 	model.demo_map = true
 	capacity.set_value_no_signal(Mountain.DEFAULT_CAPACITY)
@@ -331,6 +347,25 @@ func _start_demo() -> void:
 	_reset()
 	_set_tool(0)
 	_set_view(2)
+
+
+func _damage_demo() -> void:
+	_prepare_demo()
+	var base := Mountain.index(Vector2i(54, 30))
+	for x in [0, 8]:
+		model.place(base + x, Mountain.CellKind.SUPPORT)
+	for x in 9:
+		model.place(base - Mountain.WIDTH + x, Mountain.CellKind.ROCK)
+	board.selected = base - Mountain.WIDTH + 4
+	place_type.select(place_type.get_item_index(Mountain.CellKind.SUPPORT))
+	_set_tool(2)
+	damage_demo_active = true
+	model.construction_cost = Vector3i.ZERO
+	_refresh()
+
+
+func _start_demo() -> void:
+	_prepare_demo()
 	model.excavate(Mountain.index(Mountain.ENTRY), Mountain.WORK[Mountain.CellKind.SUPPORT])
 	playing_demo = true
 	running = true
@@ -356,6 +391,57 @@ func _set_tool(value: int) -> void:
 	tool_mode = value
 	for i in tool_buttons.size():
 		set_active(tool_buttons[i], i == value)
+	_preview_build()
+
+
+func _preview_build() -> void:
+	board.footprint.clear()
+	board.changes.clear()
+	board.preview_valid = false
+	board.queue_redraw()
+	var i := board.hovered
+	var tool := place_type.get_selected_id()
+	if tool_mode != 2 or not Mountain.COSTS.has(tool):
+		_view_legend(board.mode)
+		return
+	var cost: Vector3i = Mountain.COSTS[tool]
+	var prefix := "%s · 木 %d  石 %d  人工 %d   " % [
+		place_type.get_item_text(place_type.selected), cost.x, cost.y, cost.z]
+	if i < 0:
+		if damage_demo_active and tool == Mountain.CellKind.SUPPORT and model.straining > 0:
+			legend.text = prefix + "按 N 观察裂纹，破碎前左键点击 (58, 30) 补柱。"
+		elif tool == Mountain.REINFORCE:
+			legend.text = prefix + "点选岩层，修复 40 点损伤，安全跨度增加 2 格，每格限一次。"
+		else:
+			legend.text = prefix + "移动到施工点预览，梁和支撑架请对准梁中心。"
+		return
+	var error := model.construction_error(i, tool)
+	board.preview_valid = error.is_empty()
+	if not board.preview_valid:
+		board.footprint.append(i)
+		legend.text = prefix + error
+		return
+	board.footprint = model.footprint(i, tool)
+	model.preview_into(preview, i, tool)
+	var before := 0.0
+	var after := 0.0
+	for j in Mountain.COUNT - Mountain.WIDTH:
+		if model.material[j] == Mountain.CellKind.AIR:
+			continue
+		var old := model.utilization(j)
+		var next := preview.utilization(j)
+		if absf(old - next) < 0.005 and model.distance[j] >= 0:
+			continue
+		if model.distance[j] < 0 and preview.distance[j] < 0:
+			continue
+		before = maxf(before, old)
+		after = maxf(after, next)
+		board.changes[j] = Color("#68ffd8") if next < old or model.distance[j] < 0 else RED
+	if board.changes.is_empty():
+		legend.text = prefix + "周围受力无明显变化 · 施工后危险格 %d" % preview.straining
+		return
+	legend.text = prefix + "受影响格峰值 %.0f%% → %.0f%%   危险格 %d → %d   绿框减压  红框增压" % [
+		before * 100, after * 100, model.straining, preview.straining]
 
 
 func _select_place_type(_item: int) -> void:
@@ -366,16 +452,19 @@ func _set_view(value: int) -> void:
 	board.mode = value
 	for i in view_buttons.size():
 		set_active(view_buttons[i], i == value)
+	_preview_build()
+
+
+func _view_legend(value: int) -> void:
 	match value:
 		0:
 			legend.text = "粉棕  松软土   棕  紧实土   浅褐  碎石   青灰  硬岩   深灰  基岩   橙  断层破碎带   紫  软弱夹层   金  支撑柱"
 		1:
-			legend.text = "青 → 红   承重或黏结的利用率由低到高     ·     红框  与地基失联"
+			legend.text = "青 → 红   承重、黏结或跨度风险升高   ·   右键查看主要传力路径     ·     红框  与地基失联"
 		2:
-			legend.text = "青  稳定     金  接近上限     红  超载     红框  与地基失联"
+			legend.text = "青  稳定    金  接近上限    红  超载    紫  严重受损且超载    黑纹  永久损伤    红框  失联"
 		3:
 			legend.text = "暗 → 金   挖除后的初始扰动半径由小到大     ·     红框  与地基失联"
-	board.queue_redraw()
 
 
 func _set_capacity(value: float) -> void:
@@ -398,7 +487,20 @@ func _sync_parameters() -> void:
 	shock_label.text = "挖除扰动强度  %.0f%%" % (100.0 * model.shock_strength)
 
 
+func _warning_text() -> String:
+	var i := model.at_risk
+	var steps := model.steps_to_failure(i)
+	var timing := "下步破碎" if steps == 1 else "按当前速率约 %d 步后破碎" % steps
+	return "危险 %s · 损伤 %.0f%% · %s · 空格暂停，N 单步" % [
+		str(Mountain.point(i)), model.damage[i], timing
+	]
+
+
 func _refresh() -> void:
+	if model.at_risk >= 0 and not playing_demo:
+		event_line.text = _warning_text()
+	elif model.at_risk < 0 and event_line.text.begins_with("危险 "):
+		event_line.text = "当前无新增损伤，已有裂纹保留。"
 	if %AssessmentPanel.visible:
 		_update_assessment()
 	var run_status := "已暂停"
@@ -409,10 +511,10 @@ func _refresh() -> void:
 	state.text = run_status + "   ·   第 %02d 步" % model.tick
 	toggle_run.text = "暂停" if running else "运行"
 	set_active(toggle_run, running)
-	stats.text = "接地 %d   ·   失联 %d   ·   超载 %d   ·   坍塌 %d" % [
-		model.connected_count, model.detached_count, model.overloaded_count, model.collapsed_count
+	stats.text = "接地 %d  ·  失联 %d  ·  超载 %d  ·  破碎 %d  ·  现存 %.0f  ·  清运 %.0f" % [
+		model.connected_count, model.detached_count, model.overloaded_count, model.collapsed_count, model.current_mass, model.cleared_mass
 	]
-	board.queue_redraw()
+	_preview_build()
 	var i := board.selected
 	if i < 0:
 		report.text = "右键点击任意格子查看属性。"
@@ -428,24 +530,36 @@ func _refresh() -> void:
 		lines.append("选「放置」可填入材料。")
 	else:
 		var status_color := SEA
-		var status := "与地基连通"
+		var status := "已加固" if model.reinforced[i] else "与地基连通"
 		if Mountain.is_anchor(i):
 			status = "固定地基"
 		elif model.distance[i] < 0:
 			status = "与地基失联"
 			status_color = RED
 		elif model.utilization(i) > 1.0:
-			status = "结构超载"
+			status = "受压超载"
+			if model.span_ratio[i] > 1.0:
+				status = "顶板跨度过大"
+			elif model.bond_ratio[i] > model.cell_ratio[i]:
+				status = "岩层连接超载"
 			status_color = RED
 		lines.append("[color=#%s]%s[/color]" % [status_color.to_html(false), status])
-		lines.append("")
+		if not Mountain.is_anchor(i) and kind != Mountain.CellKind.RUBBLE:
+			lines.append("损伤 %.1f%% · 扰动 %.1f%%" % [model.damage[i], model.shock[i] * 100])
+			var rate := model.damage_step(i)
+			if rate > 0:
+				lines.append("每步 +%.1f · 约剩 %d 步" % [minf(rate, 100.0 - model.damage[i]), model.steps_to_failure(i)])
 		lines.append("剩余工作量   %d / %d" % [model.health[i], Mountain.WORK[kind]])
-		lines.append("重量   %.0f   ·   基础黏结   %.0f" % [Mountain.WEIGHT[kind], Mountain.BOND[kind]])
+		if kind == Mountain.CellKind.RUBBLE:
+			lines.append("碎石状态   压实" if model.compacted[i] else "碎石状态   松散")
+		lines.append("硬度 %d · 重量 %.0f · 黏结 %.0f" % [Mountain.HARDNESS[kind], model.mass[i], Mountain.BOND[kind]])
 		if model.distance[i] >= 0:
 			lines.append("当前负荷 / 承重   %.1f / %.1f" % [model.cell_load[i], model.bearing(i)])
 			lines.append("承重 / 连接利用率   %d%% / %d%%" % [
 				roundi(model.cell_ratio[i] * 100.0), roundi(model.bond_ratio[i] * 100.0)
 			])
+			if model.roof_span[i] > 0:
+				lines.append("跨度 %d 格 · 利用率 %.0f%%" % [model.roof_span[i], model.span_ratio[i] * 100])
 			lines.append("支撑距离   %d 格" % model.distance[i])
 		if not Mountain.is_anchor(i):
 			lines.append("移除后失联   %d 格" % model.cut_off[i])

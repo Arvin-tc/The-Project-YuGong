@@ -1,6 +1,7 @@
 @tool
 extends Control
 
+signal hover_changed
 signal cell_clicked(index: int, inspect: bool)
 
 const Mountain := preload("res://mountain.gd")
@@ -9,11 +10,11 @@ const EARTH_DARK := Color("#182c34")
 const ALERT := Color("#ee785e")
 const AMBER := Color("#e8ab61")
 const SELECT := Color("#e7f1ea")
-const MAX_FALL_TIME := 0.62
+const MAX_FALL_TIME := 0.32
 
 var model := Mountain.new()
 
-@export_group("山体生成 · V1.4")
+@export_group("山体生成 · V1.9")
 @export_enum("单峰", "双峰", "平顶山", "非对称山") var mountain_shape: int = Mountain.Shape.SINGLE:
 	set(value):
 		mountain_shape = value
@@ -94,10 +95,13 @@ var model := Mountain.new()
 @export_group("")
 var mode := 0
 var hovered := -1
+var footprint := PackedInt32Array()
+var changes: Dictionary[int, Color] = {}
+var preview_valid := false
 var selected := -1
 var font: Font
 var falling := PackedInt32Array()
-var falling_kinds := PackedInt32Array()
+var landing_cells := PackedInt32Array()
 var collapsed_cells: Dictionary[int, bool] = {}
 var fall_time := 0.0
 
@@ -120,6 +124,7 @@ func _ready() -> void:
 
 func _clear_hover() -> void:
 	hovered = -1
+	hover_changed.emit()
 	queue_redraw()
 
 
@@ -128,7 +133,11 @@ func _gui_input(event: InputEvent) -> void:
 		return
 	if event is InputEventMouseMotion:
 		var p := Vector2i((event.position / TILE).floor())
-		hovered = Mountain.index(p)
+		var next := Mountain.index(p)
+		if hovered == next:
+			return
+		hovered = next
+		hover_changed.emit()
 		queue_redraw()
 	elif event is InputEventMouseButton and event.pressed:
 		var p := Vector2i((event.position / TILE).floor())
@@ -138,11 +147,11 @@ func _gui_input(event: InputEvent) -> void:
 			accept_event()
 
 
-func show_fall(indices: PackedInt32Array, kinds: PackedInt32Array) -> void:
+func show_fall(indices: PackedInt32Array, targets: PackedInt32Array) -> void:
 	if indices.is_empty():
 		return
 	falling = indices
-	falling_kinds = kinds
+	landing_cells = targets.duplicate()
 	for i in indices:
 		collapsed_cells[i] = true
 	fall_time = 0.0
@@ -157,7 +166,7 @@ func reset_fall() -> void:
 
 func _finish_fall() -> void:
 	falling.clear()
-	falling_kinds.clear()
+	landing_cells.clear()
 	set_process(false)
 	queue_redraw()
 
@@ -179,24 +188,55 @@ func _draw() -> void:
 			draw_line(p + Vector2(3, 12), p + Vector2(12, 3), Color("#89564f"))
 	for i in Mountain.COUNT:
 		var kind := model.material[i]
-		if kind == Mountain.CellKind.AIR:
+		if kind == Mountain.CellKind.AIR or i in landing_cells:
 			continue
 		var p := Vector2(Mountain.point(i)) * TILE
 		var color := tile_color(i, kind)
 		draw_rect(Rect2(p, Vector2.ONE * (TILE - 1)), color)
-		if kind == Mountain.CellKind.SUPPORT:
+		if kind == Mountain.CellKind.RUBBLE:
+			draw_circle(p + Vector2(5, 9), 3, color.darkened(0.35))
+			draw_circle(p + Vector2(10, 5), 2, color.lightened(0.35))
+		elif kind == Mountain.CellKind.STONE_POST:
+			for row in 3:
+				draw_rect(Rect2(p + Vector2(2, row * 5), Vector2(11, 4)), color.lightened(0.32))
+		elif kind == Mountain.CellKind.BEAM:
+			draw_rect(Rect2(p + Vector2(0, 4), Vector2(16, 7)), color.lightened(0.32))
+			draw_circle(p + Vector2(8, 7), 1.6, EARTH_DARK)
+		elif kind == Mountain.CellKind.SUPPORT:
 			draw_rect(Rect2(p + Vector2(5, 2), Vector2(6, 12)), color.lightened(0.22))
 			draw_line(p + Vector2(2, 2), p + Vector2(12, 2), color.lightened(0.30))
 		elif Mountain.is_anchor(i):
 			draw_line(p + Vector2(3, 12), p + Vector2(12, 3), color.lightened(0.11))
 		elif mode == 0 and i % 3 != 0:
 			draw_rect(Rect2(p + Vector2(2 + i % 4, 3 + i % 6), Vector2(4, 1)), color.lightened(0.16))
+		if model.reinforced[i]:
+			draw_rect(Rect2(p + Vector2(1, 1), Vector2(13, 13)), Color("#87fff4"), false, 2)
+		if model.damage[i] > 0.0:
+			var ink := Color("#301e26")
+			draw_line(p + Vector2(9, 0), p + Vector2(6, 6), ink, 1.5)
+			if model.damage[i] >= 30.0:
+				draw_line(p + Vector2(6, 6), p + Vector2(10, 8), ink, 2)
+				draw_line(p + Vector2(6, 6), p + Vector2(2, 8), ink, 1)
+			if model.damage[i] >= 70.0:
+				draw_line(p + Vector2(10, 8), p + Vector2(6, 14), ink, 2)
+				draw_line(p + Vector2(10, 8), p + Vector2(14, 5), ink, 1)
 		if model.distance[i] < 0:
 			draw_rect(Rect2(p, Vector2.ONE * (TILE - 1)), ALERT, false, 1)
 		if model.health[i] < Mountain.WORK[kind]:
 			var remaining := float(model.health[i]) / Mountain.WORK[kind]
 			draw_rect(Rect2(p + Vector2(2, 12), Vector2(11, 2)), EARTH_DARK)
 			draw_rect(Rect2(p + Vector2(2, 12), Vector2(11 * remaining, 2)), AMBER)
+	if mode == 1 and selected >= 0:
+		var source := selected
+		while model.main_receiver[source] >= 0:
+			var target := model.main_receiver[source]
+			var a := (Vector2(Mountain.point(source)) + Vector2.ONE * 0.5) * TILE
+			var b := (Vector2(Mountain.point(target)) + Vector2.ONE * 0.5) * TILE
+			draw_line(a, b, SELECT, 2.0)
+			draw_circle(b, 2.5, SELECT)
+			source = target
+	if mode == 0 and not model.demo_map:
+		_draw_surface()
 	draw_demo_marker()
 	if model.last_radius > 0:
 		draw_disturbance_outline()
@@ -206,7 +246,34 @@ func _draw() -> void:
 	if hovered >= 0 and hovered != selected:
 		var p := Vector2(Mountain.point(hovered)) * TILE
 		draw_rect(Rect2(p, Vector2.ONE * TILE), Color(0.80, 0.92, 0.91, 0.62), false)
+	for i in changes:
+		draw_rect(Rect2(Vector2(Mountain.point(i)) * TILE, Vector2.ONE * 15), changes[i], false, 2)
+	for i in footprint:
+		var rect := Rect2(Vector2(Mountain.point(i)) * TILE, Vector2.ONE * 15)
+		var tint := SELECT if preview_valid else ALERT
+		draw_rect(rect, Color(tint, 0.35))
+		draw_rect(rect, tint, false, 2)
 	draw_falling()
+
+
+# Mark only the skyline, never a buried tunnel. Keep stress views unmodified.
+func _draw_surface() -> void:
+	for x in Mountain.WIDTH:
+		var i := x
+		while model.material[i] == Mountain.CellKind.AIR:
+			i += Mountain.WIDTH
+		if Mountain.is_anchor(i) or i in landing_cells:
+			continue
+		var p := Vector2(Mountain.point(i)) * TILE
+		match model.material[i]:
+			Mountain.CellKind.ROCK, Mountain.CellKind.BEDROCK:
+				draw_line(p + Vector2(1, 1), p + Vector2(14, 1), Color("#b1d0c6"), 2)
+				draw_line(p + Vector2(9, 2), p + Vector2(6, 6), EARTH_DARK, 1)
+			Mountain.CellKind.GRAVEL:
+				for j in 3:
+					draw_rect(Rect2(p + Vector2(2 + 4 * j, 2 + (x + j) % 3), Vector2(3, 2)), Color("#e2c7a0"))
+			Mountain.CellKind.SOFT:
+				draw_line(p + Vector2(0, 1), p + Vector2(15, 1), Color("#97ac6a"), 2)
 
 
 func draw_grid() -> void:
@@ -230,6 +297,8 @@ func tile_color(i: int, kind: int) -> Color:
 	if mode == 2:
 		if Mountain.is_anchor(i):
 			return Mountain.COLORS[kind]
+		if ratio > 1.0 and model.damage[i] >= 70.0:
+			return Color("#cf69de")
 		if ratio > 1.0:
 			return ALERT
 		if ratio >= Mountain.WARNING_RATIO:
@@ -267,10 +336,11 @@ func draw_disturbance_outline() -> void:
 func draw_falling() -> void:
 	var t := fall_time / MAX_FALL_TIME
 	for j in falling.size():
-		var drift := (falling[j] % 5 - 2) * 5.0 * t
-		var p := Vector2(Mountain.point(falling[j])) * TILE + Vector2(drift, 85.0 * t * t)
-		var opacity := 1.0 - smoothstep(0.55, 1.0, t)
-		var color: Color = Mountain.COLORS[falling_kinds[j]].lerp(AMBER, 0.58)
+		var start := Vector2(Mountain.point(falling[j]))
+		var target := Vector2(Mountain.point(landing_cells[j]))
+		var p := start.lerp(target, t * t) * TILE
+		var opacity := 1.0
+		var color: Color = Mountain.COLORS[Mountain.CellKind.RUBBLE]
 		color.a = opacity
 		draw_rect(Rect2(p + Vector2(2, 2), Vector2(11, 10)), color)
 		draw_rect(Rect2(p + Vector2(2, 2), Vector2(11, 10)), Color(1.0, 0.83, 0.58, opacity), false)
