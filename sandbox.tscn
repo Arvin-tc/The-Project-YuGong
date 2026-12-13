@@ -158,15 +158,16 @@ theme_override_font_sizes/font_size = 37
 text = "山体结构沙盒"
 
 [node name="Generation" type="HBoxContainer" parent="Header"]
-offset_left = 490.0
+offset_left = 355.0
 offset_top = 44.0
 offset_bottom = 83.0
 
 [node name="SeedLabel" type="Label" parent="Header/Generation"]
-text = "山体种子 "
+text = "世界种子 "
 
 [node name="Seed" type="SpinBox" parent="Header/Generation"]
 unique_name_in_owner = true
+custom_minimum_size = Vector2(108, 0)
 max_value = 999999
 value = 1
 
@@ -177,6 +178,16 @@ text = "生成山体"
 [node name="Shuffle" type="Button" parent="Header/Generation"]
 unique_name_in_owner = true
 text = "随机换山"
+
+[node name="TerrainToggle" type="Button" parent="Header/Generation"]
+unique_name_in_owner = true
+toggle_mode = true
+text = "生成参数"
+
+[node name="AssessmentToggle" type="Button" parent="Header/Generation"]
+unique_name_in_owner = true
+toggle_mode = true
+text = "山体评估"
 
 [node name="State" type="Label" parent="Header" unique_id=1117064484]
 unique_name_in_owner = true
@@ -269,7 +280,7 @@ offset_right = 457.0
 offset_bottom = 155.0
 focus_mode = 0
 selected = 5
-item_count = 6
+item_count = 8
 popup/item_0/text = "松软土壤"
 popup/item_0/id = 1
 popup/item_1/text = "紧实土壤"
@@ -282,6 +293,10 @@ popup/item_4/text = "基岩"
 popup/item_4/id = 5
 popup/item_5/text = "支撑柱"
 popup/item_5/id = 6
+popup/item_6/text = "断层破碎带"
+popup/item_6/id = 7
+popup/item_7/text = "软弱夹层"
+popup/item_7/id = 8
 
 [node name="ViewLabel" type="Label" parent="Toolbar" unique_id=915296592]
 layout_mode = 0
@@ -506,6 +521,308 @@ focus_mode = 0
 max_value = 0.45
 step = 0.01
 value = 0.18
+
+[node name="AssessmentPanel" type="Panel" parent="."]
+unique_name_in_owner = true
+visible = false
+offset_left = 1074.0
+offset_top = 180.0
+offset_right = 1328.0
+offset_bottom = 696.0
+theme_override_styles/panel = SubResource("Panel")
+
+[node name="Summary" type="VBoxContainer" parent="AssessmentPanel"]
+offset_left = 14.0
+offset_top = 12.0
+offset_right = 240.0
+theme_override_constants/separation = 7
+
+[node name="Title" type="Label" parent="AssessmentPanel/Summary"]
+theme_override_font_sizes/font_size = 19
+text = "山体评估 · V1.4"
+
+[node name="Metrics" type="GridContainer" parent="AssessmentPanel/Summary"]
+unique_name_in_owner = true
+columns = 3
+theme_override_constants/v_separation = 2
+
+[node name="LocateRisk" type="Button" parent="AssessmentPanel/Summary"]
+unique_name_in_owner = true
+text = "定位风险格"
+
+[node name="Materials" type="GridContainer" parent="AssessmentPanel/Summary"]
+unique_name_in_owner = true
+columns = 3
+theme_override_constants/v_separation = 2
+
+[node name="Note" type="Label" parent="AssessmentPanel/Summary"]
+theme_override_font_sizes/font_size = 13
+theme_override_colors/font_color = Color(0.63, 0.72, 0.73, 1)
+text = "全山清除口径 · 扣除固定地基"
+
+[node name="TerrainPanel" type="Panel" parent="."]
+unique_name_in_owner = true
+visible = false
+offset_left = 1074.0
+offset_top = 180.0
+offset_right = 1328.0
+offset_bottom = 696.0
+theme_override_styles/panel = SubResource("Panel")
+
+[node name="Settings" type="VBoxContainer" parent="TerrainPanel"]
+unique_name_in_owner = true
+offset_left = 15.0
+offset_top = 12.0
+offset_right = 239.0
+theme_override_constants/separation = 4
+
+[node name="ShapeRow" type="HBoxContainer" parent="TerrainPanel/Settings"]
+
+[node name="StructureToggle" type="Button" parent="TerrainPanel/Settings/ShapeRow"]
+unique_name_in_owner = true
+size_flags_horizontal = 3
+toggle_mode = true
+text = "地质构造"
+
+[node name="ShapeSelect" type="OptionButton" parent="TerrainPanel/Settings/ShapeRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(112, 32)
+item_count = 4
+selected = 0
+popup/item_0/text = "单峰"
+popup/item_0/id = 0
+popup/item_1/text = "双峰"
+popup/item_1/id = 1
+popup/item_2/text = "平顶山"
+popup/item_2/id = 2
+popup/item_3/text = "非对称山"
+popup/item_3/id = 3
+
+[node name="Hint" type="Label" parent="TerrainPanel/Settings"]
+theme_override_colors/font_color = Color(0.91, 0.67, 0.38, 1)
+text = "调整即重建，清空开挖进度"
+theme_override_font_sizes/font_size = 14
+
+[node name="Auto" type="Label" parent="TerrainPanel/Settings"]
+text = "子种子与山高填 0 为自动"
+theme_override_font_sizes/font_size = 14
+
+[node name="shape_seed" type="HBoxContainer" parent="TerrainPanel/Settings"]
+
+[node name="Caption" type="Label" parent="TerrainPanel/Settings/shape_seed"]
+size_flags_horizontal = 3
+text = "山形种子"
+
+[node name="Value" type="SpinBox" parent="TerrainPanel/Settings/shape_seed"]
+custom_minimum_size = Vector2(108, 31)
+min_value = 0
+max_value = 999999
+value = 0
+
+[node name="Random" type="Button" parent="TerrainPanel/Settings/shape_seed"]
+text = "换"
+tooltip_text = "只随机山形种子"
+
+[node name="geology_seed" type="HBoxContainer" parent="TerrainPanel/Settings"]
+
+[node name="Caption" type="Label" parent="TerrainPanel/Settings/geology_seed"]
+size_flags_horizontal = 3
+text = "地层种子"
+
+[node name="Value" type="SpinBox" parent="TerrainPanel/Settings/geology_seed"]
+custom_minimum_size = Vector2(108, 31)
+min_value = 0
+max_value = 999999
+value = 0
+
+[node name="Random" type="Button" parent="TerrainPanel/Settings/geology_seed"]
+text = "换"
+tooltip_text = "只随机地层种子"
+
+[node name="peak_height" type="HBoxContainer" parent="TerrainPanel/Settings"]
+
+[node name="Caption" type="Label" parent="TerrainPanel/Settings/peak_height"]
+size_flags_horizontal = 3
+text = "山高"
+
+[node name="Value" type="SpinBox" parent="TerrainPanel/Settings/peak_height"]
+custom_minimum_size = Vector2(108, 31)
+min_value = 0
+max_value = 29
+value = 0
+
+[node name="peak_height_slider" type="HSlider" parent="TerrainPanel/Settings"]
+min_value = 0
+max_value = 29
+value = 0
+
+[node name="roughness" type="HBoxContainer" parent="TerrainPanel/Settings"]
+
+[node name="Caption" type="Label" parent="TerrainPanel/Settings/roughness"]
+size_flags_horizontal = 3
+text = "坡面起伏"
+
+[node name="Value" type="SpinBox" parent="TerrainPanel/Settings/roughness"]
+custom_minimum_size = Vector2(108, 31)
+min_value = 0
+max_value = 9
+value = 5
+
+[node name="roughness_slider" type="HSlider" parent="TerrainPanel/Settings"]
+min_value = 0
+max_value = 9
+value = 5
+
+[node name="soil_depth" type="HBoxContainer" parent="TerrainPanel/Settings"]
+
+[node name="Caption" type="Label" parent="TerrainPanel/Settings/soil_depth"]
+size_flags_horizontal = 3
+text = "表土厚度"
+
+[node name="Value" type="SpinBox" parent="TerrainPanel/Settings/soil_depth"]
+custom_minimum_size = Vector2(108, 31)
+min_value = 1
+max_value = 6
+value = 3
+
+[node name="soil_depth_slider" type="HSlider" parent="TerrainPanel/Settings"]
+min_value = 1
+max_value = 6
+value = 3
+
+[node name="gravel_level" type="HBoxContainer" parent="TerrainPanel/Settings"]
+
+[node name="Caption" type="Label" parent="TerrainPanel/Settings/gravel_level"]
+size_flags_horizontal = 3
+text = "碎石层行号"
+
+[node name="Value" type="SpinBox" parent="TerrainPanel/Settings/gravel_level"]
+custom_minimum_size = Vector2(108, 31)
+min_value = 7
+max_value = 26
+value = 18
+
+[node name="gravel_level_slider" type="HSlider" parent="TerrainPanel/Settings"]
+min_value = 7
+max_value = 26
+value = 18
+
+[node name="gravel_thickness" type="HBoxContainer" parent="TerrainPanel/Settings"]
+
+[node name="Caption" type="Label" parent="TerrainPanel/Settings/gravel_thickness"]
+size_flags_horizontal = 3
+text = "碎石厚度"
+
+[node name="Value" type="SpinBox" parent="TerrainPanel/Settings/gravel_thickness"]
+custom_minimum_size = Vector2(108, 31)
+min_value = 0
+max_value = 5
+value = 2
+
+[node name="gravel_thickness_slider" type="HSlider" parent="TerrainPanel/Settings"]
+min_value = 0
+max_value = 5
+value = 2
+
+[node name="dip_angle" type="HBoxContainer" parent="TerrainPanel/Settings"]
+visible = false
+
+[node name="Caption" type="Label" parent="TerrainPanel/Settings/dip_angle"]
+size_flags_horizontal = 3
+text = "倾角 (°)"
+
+[node name="Value" type="SpinBox" parent="TerrainPanel/Settings/dip_angle"]
+custom_minimum_size = Vector2(108, 31)
+min_value = -30
+max_value = 30
+
+[node name="dip_angle_slider" type="HSlider" parent="TerrainPanel/Settings"]
+visible = false
+min_value = -30
+max_value = 30
+
+[node name="fold_amplitude" type="HBoxContainer" parent="TerrainPanel/Settings"]
+visible = false
+
+[node name="Caption" type="Label" parent="TerrainPanel/Settings/fold_amplitude"]
+size_flags_horizontal = 3
+text = "褶皱振幅"
+
+[node name="Value" type="SpinBox" parent="TerrainPanel/Settings/fold_amplitude"]
+custom_minimum_size = Vector2(108, 31)
+min_value = 0
+max_value = 6
+
+[node name="fold_amplitude_slider" type="HSlider" parent="TerrainPanel/Settings"]
+visible = false
+min_value = 0
+max_value = 6
+
+[node name="fault_count" type="HBoxContainer" parent="TerrainPanel/Settings"]
+visible = false
+
+[node name="Caption" type="Label" parent="TerrainPanel/Settings/fault_count"]
+size_flags_horizontal = 3
+text = "断层数量"
+
+[node name="Value" type="SpinBox" parent="TerrainPanel/Settings/fault_count"]
+custom_minimum_size = Vector2(108, 31)
+min_value = 0
+max_value = 3
+
+[node name="fault_count_slider" type="HSlider" parent="TerrainPanel/Settings"]
+visible = false
+min_value = 0
+max_value = 3
+
+[node name="fault_throw" type="HBoxContainer" parent="TerrainPanel/Settings"]
+visible = false
+
+[node name="Caption" type="Label" parent="TerrainPanel/Settings/fault_throw"]
+size_flags_horizontal = 3
+text = "断层落差"
+
+[node name="Value" type="SpinBox" parent="TerrainPanel/Settings/fault_throw"]
+custom_minimum_size = Vector2(108, 31)
+min_value = 0
+max_value = 6
+
+[node name="fault_throw_slider" type="HSlider" parent="TerrainPanel/Settings"]
+visible = false
+min_value = 0
+max_value = 6
+
+[node name="weak_thickness" type="HBoxContainer" parent="TerrainPanel/Settings"]
+visible = false
+
+[node name="Caption" type="Label" parent="TerrainPanel/Settings/weak_thickness"]
+size_flags_horizontal = 3
+text = "夹层厚度"
+
+[node name="Value" type="SpinBox" parent="TerrainPanel/Settings/weak_thickness"]
+custom_minimum_size = Vector2(108, 31)
+min_value = 0
+max_value = 3
+
+[node name="weak_thickness_slider" type="HSlider" parent="TerrainPanel/Settings"]
+visible = false
+min_value = 0
+max_value = 3
+
+[node name="ComplexGeology" type="Button" parent="TerrainPanel/Settings"]
+unique_name_in_owner = true
+visible = false
+text = "应用复杂地质预设"
+tooltip_text = "将碎石层行号设为 13，启用倾斜、褶皱、两条断层和软弱夹层。"
+
+[node name="Resolved" type="Label" parent="TerrainPanel/Settings"]
+unique_name_in_owner = true
+theme_override_font_sizes/font_size = 14
+theme_override_colors/font_color = Color(0.66, 0.86, 0.8, 1)
+
+[node name="Defaults" type="Button" parent="TerrainPanel/Settings"]
+unique_name_in_owner = true
+text = "恢复默认参数"
 
 [node name="Footer" type="Control" parent="." unique_id=1177273852]
 anchors_preset = 0

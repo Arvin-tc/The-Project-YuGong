@@ -1,26 +1,62 @@
 @tool
 extends RefCounted
 
-enum CellKind { AIR, SOFT, COMPACT, GRAVEL, ROCK, BEDROCK, SUPPORT }
+enum CellKind { AIR, SOFT, COMPACT, GRAVEL, ROCK, BEDROCK, SUPPORT, FRACTURED, WEAK }
+enum Shape { SINGLE, DOUBLE, PLATEAU, ASYMMETRIC }
 
 const WIDTH := 64
 const HEIGHT := 32
 const COUNT := WIDTH * HEIGHT
 const DEFAULT_CAPACITY := 1.95
 const DEFAULT_SHOCK := 0.18
+const WARNING_RATIO := 0.78
 const ENTRY := Vector2i(53, 29)
 const STEPS := [Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP]
-const MATERIAL_NAMES := ["空气", "松软土壤", "紧实土壤", "碎石层", "坚硬岩层", "基岩", "支撑柱"]
-const WORK: Array[int] = [0, 12, 20, 30, 60, 120, 24]
-const WEIGHT: Array[float] = [0.0, 2.0, 3.0, 4.0, 6.0, 8.0, 2.0]
-const CAPACITY: Array[float] = [1.0, 15.0, 30.0, 40.0, 100.0, 200.0, 210.0]
-const BOND: Array[float] = [1.0, 2.0, 8.0, 4.0, 60.0, 100.0, 75.0]
+const MATERIAL_NAMES := ["空气", "松软土壤", "紧实土壤", "碎石层", "坚硬岩层", "基岩", "支撑柱", "断层破碎带", "软弱夹层"]
+const WORK: Array[int] = [0, 12, 20, 30, 60, 120, 24, 26, 18]
+const WEIGHT: Array[float] = [0.0, 2.0, 3.0, 4.0, 6.0, 8.0, 2.0, 4.0, 3.0]
+const CAPACITY: Array[float] = [1.0, 15.0, 30.0, 40.0, 100.0, 200.0, 210.0, 74.0, 70.0]
+const BOND: Array[float] = [1.0, 2.0, 8.0, 4.0, 60.0, 100.0, 75.0, 5.0, 3.0]
 const COLORS := [
 	Color("#142630"), Color("#af795d"), Color("#91654f"), Color("#a68d69"),
-	Color("#597d78"), Color("#475665"), Color("#e7b66b")
+	Color("#597d78"), Color("#475665"), Color("#e7b66b"), Color("#da7350"), Color("#b099cf")
 ]
 
+class Assessment:
+	var counts := PackedInt32Array()
+	var work_by_kind := PackedInt32Array()
+	var work := 0
+	var cells := 0
+	var detached := 0
+	var overloaded := 0
+	var near_limit := 0
+	var peak_ratio := 0.0
+	var critical_cell := -1
+
+	func _init() -> void:
+		counts.resize(MATERIAL_NAMES.size())
+		work_by_kind.resize(MATERIAL_NAMES.size())
+
+	func unstable() -> bool:
+		return detached + overloaded > 0
+
+
+var initial_assessment: Assessment
+var assessment: Assessment
 var terrain_seed := 1
+var mountain_shape := Shape.SINGLE
+var shape_seed := 0
+var geology_seed := 0
+var peak_height := 0
+var roughness := 5
+var soil_depth := 3
+var gravel_level := 18
+var gravel_thickness := 2
+var dip_angle := 0
+var fold_amplitude := 0
+var fault_count := 0
+var fault_throw := 0
+var weak_thickness := 0
 var demo_map := false
 var material := PackedInt32Array()
 var health := PackedInt32Array()
@@ -89,8 +125,13 @@ func reset() -> void:
 		_set_cell(index(Vector2i(x, HEIGHT - 1)), CellKind.BEDROCK)
 	if not demo_map:
 		_generate_terrain()
-		recalculate()
-		return
+	else:
+		_generate_demo()
+	recalculate()
+	initial_assessment = assessment
+
+
+func _generate_demo() -> void:
 	# Fixed geology and an open adit make edits easy to reproduce.
 	var profile := [
 		Vector2i(3, 29), Vector2i(8, 24), Vector2i(12, 21), Vector2i(16, 16),
@@ -127,33 +168,114 @@ func reset() -> void:
 		_set_cell(index(Vector2i(x, 24)), CellKind.ROCK)
 	for y in range(26, 31):
 		_set_cell(index(Vector2i(53, y)), CellKind.SUPPORT)
-	recalculate()
+
+
+func resolved_seed(channel: String, override_seed: int) -> int:
+	if override_seed > 0:
+		return override_seed
+	return ("%s/%d" % [channel, terrain_seed]).hash() % 999999 + 1
+
+
+func _ridge(rng: RandomNumberGenerator, peak: int) -> Array[Vector2]:
+	# Each point stores a grid column and a fraction of the summit height.
+	var ridge: Array[Vector2] = [Vector2(2, 0)]
+	match mountain_shape:
+		Shape.DOUBLE:
+			var left := rng.randi_range(15, 23)
+			var right := rng.randi_range(40, 48)
+			var secondary := rng.randf_range(0.76, 0.94)
+			var left_taller := peak < WIDTH / 2
+			ridge.append(Vector2(left, 1.0 if left_taller else secondary))
+			ridge.append(Vector2(rng.randi_range(29, 34), rng.randf_range(0.32, 0.48)))
+			ridge.append(Vector2(right, secondary if left_taller else 1.0))
+		Shape.PLATEAU:
+			var radius := rng.randi_range(7, 11)
+			ridge.append(Vector2(peak - radius, 1))
+			ridge.append(Vector2(peak + radius, 1))
+		Shape.ASYMMETRIC:
+			var offset := rng.randi_range(9, 14)
+			ridge.append(Vector2(2 + offset if peak < WIDTH / 2 else WIDTH - 3 - offset, 1))
+		Shape.SINGLE:
+			ridge.append(Vector2(peak, 1))
+	ridge.append(Vector2(WIDTH - 3, 0))
+	return ridge
+
+
+func _faults(layer_seed: int) -> Array[Vector2]:
+	# Each fault crosses row 18 at x, with horizontal drift y per row.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = layer_seed
+	var faults: Array[Vector2] = []
+	for i in fault_count:
+		var center := (WIDTH - 1) * 0.5 + (i - (fault_count - 1) * 0.5) * 12
+		var drift := rng.randf_range(0.25, 0.5)
+		if rng.randf() < 0.5:
+			drift = -drift
+		faults.append(Vector2(center + rng.randf_range(-3, 3), drift))
+	return faults
+
+
+func _rock_kind(x: int, y: int, gravel_top: int, faults: Array[Vector2]) -> int:
+	# Measure depth in the displaced rock block. Alternate the slip direction.
+	var depth := y - gravel_top
+	for i in faults.size():
+		var fault := faults[i]
+		var distance_x := x - roundi(fault.x + (y - 18) * fault.y)
+		if distance_x == 0:
+			return CellKind.FRACTURED
+		if distance_x > 0:
+			depth -= fault_throw if i % 2 == 0 else -fault_throw
+	if depth >= 0 and depth < gravel_thickness:
+		return CellKind.GRAVEL
+	var weak_top := gravel_thickness + 2
+	if depth >= weak_top and depth < weak_top + weak_thickness:
+		return CellKind.WEAK
+	return CellKind.ROCK
 
 
 func _generate_terrain() -> void:
 	var rng := RandomNumberGenerator.new()
-	rng.seed = terrain_seed
+	rng.seed = resolved_seed("shape", shape_seed)
 	var peak := rng.randi_range(22, 41)
-	var height := rng.randf_range(18.0, 26.0)
+	var height := float(peak_height) if peak_height > 0 else rng.randf_range(18.0, 26.0)
+	var ridge := _ridge(rng, peak)
+	var segment := 0
 	var noise := FastNoiseLite.new()
-	noise.seed = terrain_seed
+	noise.seed = rng.seed
 	noise.frequency = 0.09
+	var geology := FastNoiseLite.new()
+	geology.seed = resolved_seed("geology", geology_seed)
+	geology.frequency = 0.09
+	var faults := _faults(geology.seed)
+	var slope := tan(deg_to_rad(float(dip_angle)))
+	var phase := TAU * (geology.seed % 997) / 997.0
 	for x in range(2, WIDTH - 2):
-		var flank := float(x - 2) / (peak - 2) if x <= peak else float(WIDTH - 3 - x) / (WIDTH - 3 - peak)
-		var relief := height * flank + 5.0 * noise.get_noise_1d(x) * sin(PI * flank)
-		var surface := HEIGHT - 1 - roundi(relief)
-		var gravel_top := 18 + roundi(4.0 * noise.get_noise_1d(x + 110))
+		if x > ridge[segment + 1].x:
+			segment += 1
+		var left := ridge[segment]
+		var right := ridge[segment + 1]
+		var t := inverse_lerp(left.x, right.x, x)
+		var relief := height * lerpf(left.y, right.y, t)
+		# Fade the noise at the peaks and saddle. Keep the plateau level.
+		var amplitude := float(roughness)
+		if mountain_shape != Shape.SINGLE:
+			amplitude *= minf(1.0, height * absf(right.y - left.y) * 0.03)
+		relief += amplitude * noise.get_noise_1d(x) * sin(PI * t)
+		var surface := HEIGHT - 1 - clampi(roundi(relief), 0, ceili(height))
+		var dip := (x - (WIDTH - 1) * 0.5) * slope
+		var fold := fold_amplitude * sin(TAU * x / 32.0 + phase)
+		var gravel_top := gravel_level + roundi(dip + fold + 4.0 * geology.get_noise_1d(x))
 		for y in range(surface, HEIGHT - 1):
 			var depth := y - surface
 			var kind := CellKind.ROCK
 			if depth == 0:
 				kind = CellKind.SOFT
-			elif depth <= 2:
+			elif depth < soil_depth:
 				kind = CellKind.COMPACT
 			elif y >= 28:
 				kind = CellKind.BEDROCK
-			elif y >= gravel_top and y < gravel_top + 2:
-				kind = CellKind.GRAVEL
+			else:
+				kind = _rock_kind(x, y, gravel_top, faults)
 			_set_cell(index(Vector2i(x, y)), kind)
 
 
@@ -179,7 +301,7 @@ func excavate(i: int, effort: int) -> bool:
 
 
 func place(i: int, kind: int) -> bool:
-	if i < 0 or i >= COUNT or kind <= CellKind.AIR or kind > CellKind.SUPPORT:
+	if i < 0 or i >= COUNT or kind <= CellKind.AIR or kind >= MATERIAL_NAMES.size():
 		return false
 	if material[i] != CellKind.AIR:
 		return false
@@ -281,15 +403,32 @@ func recalculate() -> void:
 		cell_ratio[i] = cell_load[i] / bearing(i)
 
 	connected_count = order.size() - WIDTH
-	detached_count = 0
-	overloaded_count = 0
+	# Replace the snapshot so later edits never mutate the opening assessment.
+	assessment = Assessment.new()
 	for i in range(COUNT - WIDTH):
-		if material[i] == CellKind.AIR:
+		var kind := material[i]
+		if kind == CellKind.AIR:
 			continue
+		assessment.cells += 1
+		assessment.counts[kind] += 1
+		assessment.work_by_kind[kind] += health[i]
+		assessment.work += health[i]
 		if distance[i] < 0:
-			detached_count += 1
-		elif utilization(i) > 1.0:
-			overloaded_count += 1
+			if assessment.detached == 0:
+				assessment.critical_cell = i
+			assessment.detached += 1
+			continue
+		var ratio := utilization(i)
+		if ratio > assessment.peak_ratio:
+			assessment.peak_ratio = ratio
+			if assessment.detached == 0:
+				assessment.critical_cell = i
+		if ratio > 1.0:
+			assessment.overloaded += 1
+		elif ratio >= WARNING_RATIO:
+			assessment.near_limit += 1
+	detached_count = assessment.detached
+	overloaded_count = assessment.overloaded
 	_measure_cut_off()
 
 

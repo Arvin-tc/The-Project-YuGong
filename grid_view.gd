@@ -11,7 +11,87 @@ const AMBER := Color("#e8ab61")
 const SELECT := Color("#e7f1ea")
 const MAX_FALL_TIME := 0.62
 
-var model: Mountain
+var model := Mountain.new()
+
+@export_group("山体生成 · V1.4")
+@export_enum("单峰", "双峰", "平顶山", "非对称山") var mountain_shape: int = Mountain.Shape.SINGLE:
+	set(value):
+		mountain_shape = value
+		model.mountain_shape = value
+		_preview_terrain()
+
+@export_range(0, 999999, 1) var terrain_seed: int = 1:
+	set(value):
+		terrain_seed = value
+		model.terrain_seed = value
+		_preview_terrain()
+@export_range(0, 999999, 1) var shape_seed: int = 0:
+	set(value):
+		shape_seed = value
+		model.shape_seed = value
+		_preview_terrain()
+@export_range(0, 999999, 1) var geology_seed: int = 0:
+	set(value):
+		geology_seed = value
+		model.geology_seed = value
+		_preview_terrain()
+@export_range(0, 29, 1) var peak_height: int = 0:
+	set(value):
+		peak_height = value
+		model.peak_height = value
+		_preview_terrain()
+@export_range(0, 9, 1) var roughness: int = 5:
+	set(value):
+		roughness = value
+		model.roughness = value
+		_preview_terrain()
+@export_range(1, 6, 1) var soil_depth: int = 3:
+	set(value):
+		soil_depth = value
+		model.soil_depth = value
+		_preview_terrain()
+@export_range(7, 26, 1) var gravel_level: int = 18:
+	set(value):
+		gravel_level = value
+		model.gravel_level = value
+		_preview_terrain()
+@export_range(0, 5, 1) var gravel_thickness: int = 2:
+	set(value):
+		gravel_thickness = value
+		model.gravel_thickness = value
+		_preview_terrain()
+@export_group("地质构造")
+## 倾角 (°)
+@export_range(-30, 30, 1) var dip_angle: int = 0:
+	set(value):
+		dip_angle = value
+		model.dip_angle = value
+		_preview_terrain()
+## 褶皱振幅
+@export_range(0, 6, 1) var fold_amplitude: int = 0:
+	set(value):
+		fold_amplitude = value
+		model.fold_amplitude = value
+		_preview_terrain()
+## 断层数量
+@export_range(0, 3, 1) var fault_count: int = 0:
+	set(value):
+		fault_count = value
+		model.fault_count = value
+		_preview_terrain()
+## 断层落差
+@export_range(0, 6, 1) var fault_throw: int = 0:
+	set(value):
+		fault_throw = value
+		model.fault_throw = value
+		_preview_terrain()
+## 夹层厚度
+@export_range(0, 3, 1) var weak_thickness: int = 0:
+	set(value):
+		weak_thickness = value
+		model.weak_thickness = value
+		_preview_terrain()
+@export_group("")
 var mode := 0
 var hovered := -1
 var selected := -1
@@ -22,10 +102,16 @@ var collapsed_cells: Dictionary[int, bool] = {}
 var fall_time := 0.0
 
 
+func _preview_terrain() -> void:
+	if Engine.is_editor_hint() and is_node_ready():
+		model.reset()
+		queue_redraw()
+
+
 func _ready() -> void:
 	set_process(false)
+	model.reset()
 	if Engine.is_editor_hint():
-		model = Mountain.new()
 		font = get_theme_default_font()
 		queue_redraw()
 	else:
@@ -146,7 +232,7 @@ func tile_color(i: int, kind: int) -> Color:
 			return Mountain.COLORS[kind]
 		if ratio > 1.0:
 			return ALERT
-		if ratio >= 0.78:
+		if ratio >= Mountain.WARNING_RATIO:
 			return AMBER
 		return Color("#4c8275")
 	if mode == 3:

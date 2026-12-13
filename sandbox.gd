@@ -7,6 +7,17 @@ const RED := Color("#ff907c")
 const LIVE_INTERVAL := 0.40
 const DEMO_INTERVAL := 0.80
 const DEMO_WARNING_TIME := 1.25
+const PARAMETERS := [
+	"shape_seed", "geology_seed", "peak_height", "roughness",
+	"soil_depth", "gravel_level", "gravel_thickness",
+	"dip_angle", "fold_amplitude", "fault_count", "fault_throw", "weak_thickness"
+]
+const STRUCTURE_KEYS := ["dip_angle", "fold_amplitude", "fault_count", "fault_throw", "weak_thickness"]
+const COMPLEX_GEOLOGY := {
+	"gravel_level": 13,
+	"dip_angle": 12, "fold_amplitude": 3, "fault_count": 2,
+	"fault_throw": 3, "weak_thickness": 2
+}
 
 @onready var board: GridView = %MountainGrid
 @onready var report: RichTextLabel = %Report
@@ -23,7 +34,7 @@ const DEMO_WARNING_TIME := 1.25
 @onready var tool_buttons: Array[Button] = [%Dig, %Chip, %Place]
 @onready var view_buttons: Array[Button] = [%Geology, %Load, %Stability, %Importance]
 
-var model := Mountain.new()
+@onready var model: Mountain = board.model
 var tool_mode := 0
 var running := false
 var playing_demo := false
@@ -36,10 +47,29 @@ func _enter_tree() -> void:
 
 
 func _ready() -> void:
-	board.model = model
+	%Seed.value = model.terrain_seed
+	%ShapeSelect.select(model.mountain_shape)
+	%ShapeSelect.item_selected.connect(_select_shape)
 	board.font = theme.default_font
 	%Generate.pressed.connect(_generate)
 	%Shuffle.pressed.connect(_shuffle)
+	%TerrainToggle.toggled.connect(_show_settings)
+	%AssessmentToggle.toggled.connect(_show_assessment)
+	%LocateRisk.pressed.connect(_locate_risk)
+	_setup_assessment()
+	%Defaults.pressed.connect(_restore_defaults)
+	%StructureToggle.toggled.connect(_show_structure)
+	%ComplexGeology.pressed.connect(_apply_complex_geology)
+	for key in PARAMETERS:
+		var field: SpinBox = %Settings.get_node(key + "/Value")
+		field.value = model.get(key)
+		var slider := %Settings.get_node_or_null(key + "_slider") as HSlider
+		if slider:
+			field.share(slider)
+		else:
+			var button: Button = field.get_parent().get_node("Random")
+			button.pressed.connect(_randomize_seed.bind(field))
+		field.value_changed.connect(_change_parameter.bind(key))
 	for i in tool_buttons.size():
 		tool_buttons[i].pressed.connect(_set_tool.bind(i))
 	for i in view_buttons.size():
@@ -133,6 +163,132 @@ func _advance_simulation() -> void:
 	_refresh()
 
 
+func _show_settings(enabled: bool) -> void:
+	if enabled:
+		%AssessmentToggle.button_pressed = false
+	%TerrainPanel.visible = enabled
+	$CellInspector.visible = not enabled and not %AssessmentPanel.visible
+	%TerrainToggle.text = "格子检视" if enabled else "生成参数"
+
+
+func _show_assessment(enabled: bool) -> void:
+	if enabled:
+		%TerrainToggle.button_pressed = false
+		_update_assessment()
+	%AssessmentPanel.visible = enabled
+	$CellInspector.visible = not enabled and not %TerrainPanel.visible
+	%AssessmentToggle.text = "格子检视" if enabled else "山体评估"
+
+
+func _add_row(grid: GridContainer, values: Array, color: Color) -> void:
+	for column in 3:
+		var label := Label.new()
+		label.text = values[column]
+		label.add_theme_color_override("font_color", color)
+		label.add_theme_font_size_override("font_size", 14)
+		if column == 0:
+			label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		else:
+			label.custom_minimum_size.x = 60
+			label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		grid.add_child(label)
+
+
+func _setup_assessment() -> void:
+	_add_row(%Metrics, ["结构与工程", "开局", "当前"], SEA)
+	for title in ["稳定性", "失联 / 超载", "临界格", "峰值利用率", "可挖格数", "工作量", "折合硬岩"]:
+		_add_row(%Metrics, [title, "", ""], Color("#edf2e8"))
+	%Metrics.tooltip_text = "临界格的利用率为 78%～100%。峰值取接地格的承重与连接利用率最大值。\n折合硬岩按每格 60 点工作量计算，便于比较不同山体。"
+	_add_row(%Materials, ["当前材料", "格数", "剩余量"], SEA)
+	%Materials.tooltip_text = "剩余量为挖除该材料所需的工作点数，含部分开挖和新放置材料。"
+	for kind in range(1, Mountain.MATERIAL_NAMES.size()):
+		_add_row(%Materials, [Mountain.MATERIAL_NAMES[kind], "", ""], Mountain.COLORS[kind].lightened(0.4))
+
+
+func _update_metrics(snapshot: Mountain.Assessment, column: int) -> void:
+	var status := "稳定"
+	var color := SEA
+	if snapshot.unstable():
+		status = "失稳"
+		color = RED
+	elif snapshot.near_limit > 0:
+		status = "临界"
+		color = Color("#e8ab61")
+	var values := [
+		status, "%d / %d" % [snapshot.detached, snapshot.overloaded],
+		str(snapshot.near_limit), "%.1f%%" % (100.0 * snapshot.peak_ratio),
+		str(snapshot.cells), str(snapshot.work),
+		"%.1f 格" % (float(snapshot.work) / Mountain.WORK[Mountain.CellKind.ROCK])
+	]
+	for row in values.size():
+		var label: Label = %Metrics.get_child((row + 1) * 3 + column)
+		label.text = values[row]
+		if row == 0:
+			label.add_theme_color_override("font_color", color)
+
+
+func _update_assessment() -> void:
+	_update_metrics(model.initial_assessment, 1)
+	_update_metrics(model.assessment, 2)
+	for kind in range(1, Mountain.MATERIAL_NAMES.size()):
+		%Materials.get_child(kind * 3 + 1).text = str(model.assessment.counts[kind])
+		%Materials.get_child(kind * 3 + 2).text = str(model.assessment.work_by_kind[kind])
+	%LocateRisk.disabled = model.assessment.critical_cell < 0
+	%LocateRisk.text = "定位失联格" if model.detached_count else "定位最高利用率格"
+
+
+func _locate_risk() -> void:
+	board.selected = model.assessment.critical_cell
+	%AssessmentToggle.button_pressed = false
+	_set_view(2)
+	_refresh()
+
+
+func _show_structure(enabled: bool) -> void:
+	%StructureToggle.text = "基础参数" if enabled else "地质构造"
+	%Settings.get_node("Auto").visible = not enabled
+	%ComplexGeology.visible = enabled
+	for key in PARAMETERS:
+		var slider := %Settings.get_node_or_null(key + "_slider")
+		if slider:
+			var show_field: bool = (key in STRUCTURE_KEYS) == enabled
+			%Settings.get_node(key).visible = show_field
+			slider.visible = show_field
+
+
+func _apply_complex_geology() -> void:
+	for key in COMPLEX_GEOLOGY:
+		var field: SpinBox = %Settings.get_node(key + "/Value")
+		field.set_value_no_signal(COMPLEX_GEOLOGY[key])
+		model.set(key, int(field.value))
+	_generate()
+
+
+func _randomize_seed(field: SpinBox) -> void:
+	field.value = randi_range(1, 999999)
+
+
+func _change_parameter(value: float, key: String) -> void:
+	model.set(key, int(value))
+	_generate()
+
+
+func _select_shape(index: int) -> void:
+	model.mountain_shape = index
+	_generate()
+
+
+func _restore_defaults() -> void:
+	var defaults := Mountain.new()
+	model.mountain_shape = defaults.mountain_shape
+	%ShapeSelect.select(model.mountain_shape)
+	for key in PARAMETERS:
+		var field: SpinBox = %Settings.get_node(key + "/Value")
+		field.set_value_no_signal(defaults.get(key))
+		model.set(key, defaults.get(key))
+	_generate()
+
+
 func _generate() -> void:
 	model.terrain_seed = int(%Seed.value)
 	model.demo_map = false
@@ -154,11 +310,18 @@ func _reset() -> void:
 	board.reset_fall()
 	event_line.text = "点击「演示坍塌」观看右侧岩台掉落。也可以手动拆柱，再按 N 单步推进。"
 	if not model.demo_map:
+		%Resolved.text = "山形 %d   地层 %d" % [
+			model.resolved_seed("shape", model.shape_seed),
+			model.resolved_seed("geology", model.geology_seed)
+		]
 		event_line.text = "山体种子 %d · 左键开挖，右键查看岩层。" % model.terrain_seed
+		if model.initial_assessment.unstable():
+			event_line.text = "种子 %d · 开局失稳，运行后可能坍塌。打开「山体评估」定位风险格。" % model.terrain_seed
 	_refresh()
 
 
 func _start_demo() -> void:
+	%TerrainToggle.button_pressed = false
 	model.demo_map = true
 	capacity.set_value_no_signal(Mountain.DEFAULT_CAPACITY)
 	shock.set_value_no_signal(Mountain.DEFAULT_SHOCK)
@@ -205,7 +368,7 @@ func _set_view(value: int) -> void:
 		set_active(view_buttons[i], i == value)
 	match value:
 		0:
-			legend.text = "粉棕  松软土壤     棕  紧实土壤     浅褐  碎石层     青灰  坚硬岩层     深灰  基岩     金  支撑柱"
+			legend.text = "粉棕  松软土   棕  紧实土   浅褐  碎石   青灰  硬岩   深灰  基岩   橙  断层破碎带   紫  软弱夹层   金  支撑柱"
 		1:
 			legend.text = "青 → 红   承重或黏结的利用率由低到高     ·     红框  与地基失联"
 		2:
@@ -236,6 +399,8 @@ func _sync_parameters() -> void:
 
 
 func _refresh() -> void:
+	if %AssessmentPanel.visible:
+		_update_assessment()
 	var run_status := "已暂停"
 	if playing_demo:
 		run_status = "演示中"
