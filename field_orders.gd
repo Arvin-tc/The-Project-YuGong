@@ -5,7 +5,8 @@ const M = E.M
 enum State { UNSURVEYED, SURVEY, READY, SENDING, WORK, SIGNAL, WAIT, RECALL, RETURN }
 const STATUS := ["等待探查", "山前测绘中", "村口待命", "指令传递中", "执行任务中", "执行任务中", "等候新令", "召回令传递中", "正在返村"]
 const CONTACT_DELAY := 7
-const DIG_POWER := 6
+var dig_power := 6
+var village: RefCounted
 var state := State.UNSURVEYED
 var team: E
 var planner := AStarGrid2D.new()
@@ -63,7 +64,7 @@ func _observe() -> void:
 		if not team.visible[i]:
 			continue
 		surveyed[i] = 1
-		planner.set_point_weight_scale(M.point(i), 1.0 + ceilf(float(team.mountain.health[i]) / DIG_POWER))
+		planner.set_point_weight_scale(M.point(i), 1.0 + ceilf(float(team.mountain.health[i]) / dig_power))
 	for j in team.mountain.neighbors[M.index(team.pos)]:
 		if not team._allowed(M.point(j)) and not M.is_anchor(j):
 			planner.set_point_solid(M.point(j))
@@ -137,6 +138,13 @@ func order(p: Vector2i) -> void:
 		bulletin = "目标超出本次半径。请在青色范围内派令，返村交图后可延伸。"
 		return
 	if state == State.READY:
+		if village:
+			var reason: String = village.depart()
+			if reason != "":
+				bulletin = reason
+				return
+			dig_power = village.power(village.crew)
+			_observe()
 		spent = 0
 		trail.clear()
 		started = clock
@@ -152,14 +160,14 @@ func order(p: Vector2i) -> void:
 	detour = 0
 	notes.append("受命前往 %s 附近。" % str(p))
 	state = State.SENDING
-	delay = CONTACT_DELAY
+	delay = village.relay(village.crew) if village else CONTACT_DELAY
 	bulletin = "命令已送出。队长将根据现场岩层自行选择路线。"
 
 
 func recall() -> void:
 	if state in [State.SENDING, State.WORK, State.SIGNAL, State.WAIT]:
 		state = State.RECALL
-		delay = CONTACT_DELAY
+		delay = village.relay(village.crew) if village else CONTACT_DELAY
 		bulletin = "召回令已发出，等待确认。"
 
 
@@ -187,7 +195,7 @@ func _events() -> void:
 func _signal(success: bool) -> void:
 	reached = success
 	state = State.SIGNAL
-	delay = CONTACT_DELAY
+	delay = village.relay(village.crew) if village else CONTACT_DELAY
 	if success:
 		completed += 1
 	notes.append(("抵达 %s。" if success else "在 %s 停下，目标无法进入。") % str(team.pos))
@@ -225,7 +233,7 @@ func _advance() -> void:
 	if kind and team.mountain.health[i] == M.WORK[kind] and M.WORK[kind] >= 60:
 		bulletin = "传讯 · 岩面坚实，可能需要多花些时间。"
 	if kind:
-		team.mountain.excavate(i, DIG_POWER * (2 if bonus > 0 else 1))
+		team.mountain.excavate(i, dig_power * (2 if bonus > 0 else 1))
 		bonus = maxi(0, bonus - 1)
 		if team.mountain.health[i]:
 			_observe()
@@ -285,6 +293,14 @@ func _publish() -> void:
 		"历时 %d 拍    ·    抵达 %d 处    ·    新测 %d 格    ·    开挖 %d 格" % [clock - started, completed, fresh, team.opened - start_work],
 		"、".join(summary), ""
 	])
+	if village:
+		var team_names := PackedStringArray()
+		for id in village.crew:
+			team_names.append(village.people[id].name)
+		var stone := team.opened - start_work
+		village.settle(stone)
+		lines.append("同行  " + "、".join(team_names))
+		lines.append("领用 5 粮食，交回 %d 石料。" % stone)
 	lines.append_array(notes)
 	for id in team.echoes:
 		if not team.found.has(id):

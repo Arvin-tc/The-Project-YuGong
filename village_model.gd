@@ -1,0 +1,198 @@
+extends RefCounted
+
+const TYPES := ["民居", "稻田", "伐木场", "采石场", "集市", "学堂"]
+const GOODS := ["铜钱", "木材", "石料", "粮食"]
+const PRODUCT := [-1,3,1,2,0,-1]
+const YIELD := [0,4,3,2,7,0]
+const PRICE := [Vector3i(35,12,5),Vector3i(20,6,0),Vector3i(28,10,3),Vector3i(30,8,6),Vector3i(42,15,6),Vector3i(60,20,15)]
+const NAMES := ["阿山","石青","木生","小满","长川","青禾","阿梅","大牛","阿竹","春桃","松柏","谷雨","秋实","平安","小蓉","春生","阿林","小溪","冬青","云娘","石头","陆遥","南星","文竹"]
+const SKILL := ["凿岩","耕作","木工","经商","识岩","搬运"]
+const SITE := [3,1,2,4,5,3]
+const NONE := Vector2i(-1,-1)
+var stock := [180,80,48,40]
+var sites: Array[Dictionary] = []
+var people: Array[Dictionary] = []
+var crew := [0,1,2,3,4]
+var away := false
+var road := AStarGrid2D.new()
+var time := 0.0
+var last_report := "村民从家中出发，到岗后才会生产。"
+var journeys := 0
+
+func _init() -> void:
+	road.region = Rect2i(0,0,21,21)
+	road.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_NEVER
+	road.update()
+	for x in 10:
+		for y in 10:
+			road.set_point_solid(Vector2i(x*2+1,y*2+1))
+	for spec in [[0,2,4],[0,5,6],[1,2,2],[1,1,3],[2,5,2],[3,7,3],[4,4,4],[5,3,7],[0,7,6]]:
+		_add(spec[0],Vector2i(spec[1],spec[2]))
+	for i in 12:
+		_person([0,1,8][i%3],[5,2,4,6,7,3,2,5,4,6,7,3][i])
+
+func _add(kind: int, p: Vector2i) -> void:
+	sites.append({"kind":kind,"p":p,"level":1,"door":p*2+Vector2i(1,2)})
+
+func _person(home: int, job: int) -> void:
+	var i := people.size()
+	var skill := i%6
+	var start: Vector2i = sites[home].door
+	people.append({"id":i,"name":NAMES[i],"home":home,"job":job,"skill":skill,
+		"dig":4+(i*7)%6+int(skill==0)*4,"knowledge":3+(i*5)%8+int(skill==4)*3,
+		"morale":70+(i*13)%29,"san":80+(i*9)%21,"cell":start,"location":Vector2(start),
+		"route":[],"outbound":true,"progress":0.0,"wait":i*0.31,"walking":false})
+
+func capacity() -> int:
+	var n := 0
+	for b in sites:
+		if b.kind == 0:
+			n += 3 + b.level
+	return mini(n,NAMES.size())
+
+func occupants(index: int, home := false) -> Array:
+	var ids := []
+	for p in people:
+		if p["home" if home else "job"] == index:
+			ids.append(p.id)
+	return ids
+
+func find_site(p: Vector2i) -> int:
+	for i in sites.size():
+		if sites[i].p == p:
+			return i
+	return -1
+
+func pay(cost: Vector3i) -> bool:
+	for j in 3:
+		if stock[j] < cost[j]:
+			return false
+	for j in 3:
+		stock[j] -= cost[j]
+	return true
+
+func build(kind: int, p: Vector2i) -> String:
+	if not Rect2i(0,0,10,10).has_point(p) or find_site(p)>=0:
+		return "请另选空地"
+	if not pay(PRICE[kind]):
+		return "材料或铜钱不足"
+	_add(kind,p)
+	return ""
+
+func upgrade(i: int) -> String:
+	var b := sites[i]
+	if b.level >= 3:
+		return "已达最高等级"
+	if not pay(PRICE[b.kind] * b.level):
+		return "材料或铜钱不足"
+	b.level += 1
+	return ""
+
+func recruit(i: int) -> String:
+	if sites[i].kind != 0 or occupants(i,true).size() >= 3+sites[i].level or people.size() >= NAMES.size():
+		return "这间民居已满，或全村已达 24 人上限"
+	if stock[3]<4 or not pay(Vector3i(12,0,0)):
+		return "招募需要 12 铜钱和 4 粮食"
+	stock[3]-=4
+	_person(i,-1)
+	return ""
+
+func busy(id: int) -> bool:
+	return away and id in crew
+
+func assign(id: int, i: int) -> bool:
+	if busy(id) or (i>=0 and (sites[i].kind==0 or occupants(i).size()>=3+sites[i].level)):
+		return false
+	var p := people[id]
+	p.job = i
+	p.wait = 0.0
+	p.route = []
+	p.location = Vector2(p.cell)
+	p.walking = false
+	p.outbound = i>=0
+	p.progress = 0.0
+	return true
+
+func set_crew(ids: Array) -> bool:
+	if away or ids.size()!=5:
+		return false
+	for id in ids:
+		if id<0 or id>=people.size() or ids.count(id)!=1:
+			return false
+	crew = ids.duplicate()
+	return true
+
+func power(ids: Array) -> int:
+	var n := 0
+	for id in ids:
+		if id>=0:
+			n += people[id].dig
+	return maxi(1,roundi(n/5.0))
+
+func relay(ids: Array) -> int:
+	var total := 0
+	for id in ids:
+		total += people[id].knowledge
+	return clampi(10 - floori(total/12.0), 3, 9)
+
+func depart() -> String:
+	if away or stock[3]<5:
+		return "出发需要 5 粮食，请回村安排稻田生产。"
+	stock[3]-=5
+	away = true
+	journeys += 1
+	last_report = "五人出征，原岗位暂时停工，已拨 5 粮食。"
+	return ""
+
+func settle(rock: int) -> void:
+	if not away:
+		return
+	away = false
+	stock[2]+=rock
+	for id in crew:
+		var p := people[id]
+		p.cell = sites[p.home].door
+		p.location = Vector2(p.cell)
+		p.route = []
+		p.wait = 0.0
+		p.walking = false
+		p.outbound = true
+	last_report = "一队归村，石料 +%d。原岗位恢复，日志已送达。" % rock
+
+func tick(delta: float) -> void:
+	time += delta
+	for p in people:
+		if busy(p.id):
+			continue
+		if p.wait > 0:
+			p.wait -= delta
+			continue
+		if p.route.is_empty():
+			if p.job < 0 and p.cell == sites[p.home].door:
+				continue
+			var site := sites[p.job if p.outbound and p.job>=0 else p.home]
+			p.route = road.get_id_path(p.cell,site.door)
+			p.route.pop_front()
+			p.progress = 0.0
+		p.walking = not p.route.is_empty()
+		if p.walking:
+			p.progress += delta*3.6
+			p.location = Vector2(p.cell).lerp(Vector2(p.route[0]),minf(1.0,p.progress))
+			if p.progress < 1.0:
+				continue
+			p.cell = p.route.pop_front()
+			p.progress -= 1.0
+			if not p.route.is_empty():
+				continue
+		p.walking = false
+		if p.outbound and p.job>=0:
+			var b := sites[p.job]
+			var amount: int = YIELD[b.kind]*b.level + int(SITE[p.skill]==b.kind)
+			if b.kind == 5:
+				p.knowledge = mini(20,p.knowledge+b.level)
+			else:
+				stock[PRODUCT[b.kind]] += amount
+			p.wait = 4.0
+		else:
+			p.wait = 1.5
+		p.outbound = not p.outbound

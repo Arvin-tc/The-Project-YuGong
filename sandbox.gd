@@ -1,5 +1,7 @@
 extends Control
 
+signal leave_sandbox
+
 const Mountain := preload("res://mountain.gd")
 const GridView := preload("res://grid_view.gd")
 const SEA := Color("#a8dbcb")
@@ -49,7 +51,10 @@ func _enter_tree() -> void:
 
 
 func _ready() -> void:
-	$Header/Explore.pressed.connect(func(): get_tree().change_scene_to_file("res://exploration.tscn"))
+	if leave_sandbox.get_connections().is_empty():
+		$Header/Explore.pressed.connect(func(): get_tree().change_scene_to_file("res://exploration.tscn"))
+	else:
+		$Header/Explore.pressed.connect(leave_sandbox.emit)
 	board.hover_changed.connect(_preview_build)
 	$Toolbar/DamageDemo.pressed.connect(_damage_demo)
 	%Seed.value = model.terrain_seed

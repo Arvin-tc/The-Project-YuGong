@@ -132,7 +132,14 @@ func _load_map(number: int) -> void:
 
 
 func _sandbox() -> void:
-	get_tree().change_scene_to_file("res://sandbox.tscn")
+	var lab := preload("res://sandbox.tscn").instantiate()
+	hide()
+	process_mode = Node.PROCESS_MODE_DISABLED
+	lab.leave_sandbox.connect(func():
+		lab.queue_free()
+		process_mode = Node.PROCESS_MODE_INHERIT
+		show())
+	get_parent().add_child(lab)
 
 
 func _unhandled_key_input(event: InputEvent) -> void:

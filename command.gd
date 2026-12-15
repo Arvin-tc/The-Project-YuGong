@@ -11,6 +11,7 @@ const MUTED := Color("#a0b6b9")
 const BASE := Color("#101b21")
 const MAP := Vector2(72, 105)
 const TILE := 19
+signal back_to_village
 var game := F.new()
 var font: Font
 var direct: Control
@@ -44,7 +45,9 @@ func _ready() -> void:
 	pause_btn = _button(tools, "暂停", 756, 32, 75, _pause)
 	log_btn = _button(tools, "探索日志", 840, 32, 114, _log)
 	reset_btn = _button(tools, "换山", 963, 32, 106, _reset)
-	_button(tools, "切到直接指令  →", 1083, 32, 205, _switch)
+	_button(tools, "练习场", 1083, 32, 92, _switch)
+	if game.village:
+		_button(tools, "回村经营", 1186, 32, 115, func(): back_to_village.emit())
 	for k in 4:
 		var d: Vector2i = [Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT][k]
 		orders.append(_button(tools, ["向东推进", "向上探查", "向下探查", "向西折返"][k], 72 + 104*k, 754, 96, _send.bind(d)))
@@ -150,12 +153,16 @@ func _pause() -> void:
 
 
 func _reset() -> void:
+	if game.village and game.village.away:
+		return
 	if reset_btn.text == "换山":
 		reset_btn.text = "确认换山"
 		get_tree().create_timer(3).timeout.connect(func(): reset_btn.text = "换山")
 		return
 	reset_btn.text = "换山"
+	var village := game.village
 	game = F.new(game.seed_id + 1)
+	game.village = village
 	timer = 0.0
 	if paused:
 		_pause()
@@ -186,6 +193,7 @@ func _sync() -> void:
 	for b in orders:
 		b.disabled = game.state not in [S.READY,S.WAIT] or game.remaining() == 0
 	echo_btn.disabled = game.state != S.WAIT or game.clue == E.NONE or game.remaining() == 0
+	reset_btn.disabled = game.village != null and game.village.away
 	survey.disabled = game.state != S.UNSURVEYED
 	recall.disabled = game.state not in [S.SENDING,S.WORK,S.SIGNAL,S.WAIT]
 	log_btn.disabled = game.journals.is_empty()
@@ -212,6 +220,8 @@ func _process(delta: float) -> void:
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
+	if not is_visible_in_tree():
+		return
 	if not event.is_pressed() or event.is_echo():
 		return
 	if book.visible and event.physical_keycode == KEY_ESCAPE:
@@ -252,6 +262,8 @@ func _draw() -> void:
 	_label(72,44,"愚公移山",26,GOLD)
 	_label(73,70,"远征指挥   /   山种 %03d" % game.seed_id,15,MUTED)
 	_label(262,43,"一队   ·   五人",18)
+	if game.village:
+		_label(361,43,"粮 %d"%game.village.stock[3],15,GOLD)
 	_label(262,70,"暂停中" if paused else F.STATUS[game.state],16,JADE)
 	draw_rect(Rect2(MAP,Vector2(1216,608)),Color("#17282f"))
 	# The map consumes only delivered records and the coarse field sketch.
