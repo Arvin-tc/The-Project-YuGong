@@ -2,16 +2,50 @@ extends RefCounted
 
 const E = preload("res://expedition.gd")
 const M = E.M
-enum State { UNSURVEYED, SURVEY, READY, SENDING, WORK, SIGNAL, WAIT, RECALL, RETURN }
-const STATUS := ["等待探查", "山前测绘中", "村口待命", "指令传递中", "执行任务中", "执行任务中", "等候新令", "召回令传递中", "正在返村"]
+enum State { UNSURVEYED, SURVEY, READY, SENDING, WORK, SIGNAL, RETURN }
+const STATUS := ["等待探查", "山前测绘中", "村口待命", "指令传递中", "执行任务中", "执行任务中", "正在返村"]
 const CONTACT_DELAY := 7
-var dig_power := 6
+var dig_power := 3
 var village: RefCounted
 var state := State.UNSURVEYED
 var team: E
 var planner := AStarGrid2D.new()
-const BUDGET := 16
-const LEG := 8
+const PLANS := ["稳妥","常规","深入"]
+const LIMIT := [7,12,14]
+const RESERVE := [40,28,16]
+var plan := 1
+var start_san := 100.0
+var reason_back := ""
+
+
+func limit() -> int:
+	return LIMIT[plan]
+
+func _return_order(why: String) -> void:
+	reason_back = why
+	state = State.RETURN
+	delay = 0
+	team.recall()
+	bulletin = "队长决定返村 · " + why
+	notes.append(bulletin)
+
+func _captain() -> bool:
+	if not village:
+		return false
+	var home_path := team.nav.get_id_path(team.pos,E.HOME)
+	var last_dist := maxi(0,home_path.size()-1)
+	var leader: Dictionary = village.people[village.crew[0]]
+	var margin: int = RESERVE[plan] + maxi(0,12-leader.knowledge)
+	var return_san := last_dist*0.12 + hazards*0.5
+	if village.min_san() <= margin + return_san:
+		_return_order("为全队保留返程所需的精神余量")
+		return true
+	if clock-started+last_dist+hazards >= 340 or village.stock[3] == 0:
+		_return_order("补给不足，趁早撤离")
+		return true
+	return false
+
+
 var spent := 0
 var frontier := E.HOME
 var base := E.HOME
@@ -54,7 +88,7 @@ func _init(number := 1) -> void:
 	planner.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_NEVER
 	planner.update()
 	for i in range(M.COUNT - M.WIDTH):
-		planner.set_point_weight_scale(M.point(i), 7.0)
+		planner.set_point_weight_scale(M.point(i), 20.0)
 	_observe()
 
 
@@ -88,51 +122,41 @@ func survey() -> void:
 		bulletin = "斥候正在西坡测绘。草图只能估计山势。"
 
 
-func remaining() -> int:
-	return BUDGET if state == State.READY else BUDGET - spent
-
-
 func in_range(p: Vector2i) -> bool:
 	if not planner.region.has_point(p):
 		return false
 	var delta := (p - base).abs()
-	return delta.x + delta.y <= BUDGET
+	return delta.x + delta.y <= limit()
 
 
 func send_direction(d: Vector2i) -> void:
-	if state not in [State.READY, State.WAIT]:
+	if state != State.READY:
 		return
 	var dest := frontier
-	for step in mini(LEG, remaining()):
+	for step in limit():
 		if not in_range(dest + d):
 			break
 		dest += d
 	if dest == frontier:
-		bulletin = "这个方向已到边界，请换方向或召回。"
+		bulletin = "这个方向已到边界，请换方向。"
 		return
 	order(dest)
 
 
 func follow_echo() -> void:
-	if state != State.WAIT or clue == E.NONE or remaining() <= 0:
-		return
-	var p := clue + Vector2i.UP * 4
-	while not in_range(p) and p.y < clue.y:
-		p.y += 1
-	order(p)
-	if state == State.SENDING:
-		investigating = true
-		bulletin = "已令队长折回听到空响的地方，查明来源。"
+	if state == State.READY and clue != E.NONE:
+		var p := clue + Vector2i.UP*4
+		while not in_range(p) and p.y<clue.y:
+			p.y+=1
+		order(p)
+		investigating = state == State.SENDING
 
 
 func order(p: Vector2i) -> void:
-	if state not in [State.READY, State.WAIT]:
+	if state != State.READY:
 		return
 	if not planner.region.has_point(p) or p == E.HOME:
-		bulletin = "请在基岩上方点选目标，返村请按 R。"
-		return
-	if remaining() <= 0:
-		bulletin = "本次开拓额度已用完，请召回交图。"
+		bulletin = "请在基岩上方点选远征目标。"
 		return
 	if not in_range(p):
 		bulletin = "目标超出本次半径。请在青色范围内派令，返村交图后可延伸。"
@@ -143,7 +167,8 @@ func order(p: Vector2i) -> void:
 			if reason != "":
 				bulletin = reason
 				return
-			dig_power = village.power(village.crew)
+			dig_power = village.dig_rate(village.crew)
+			start_san = village.min_san()
 			_observe()
 		spent = 0
 		trail.clear()
@@ -162,13 +187,6 @@ func order(p: Vector2i) -> void:
 	state = State.SENDING
 	delay = village.relay(village.crew) if village else CONTACT_DELAY
 	bulletin = "命令已送出。队长将根据现场岩层自行选择路线。"
-
-
-func recall() -> void:
-	if state in [State.SENDING, State.WORK, State.SIGNAL, State.WAIT]:
-		state = State.RECALL
-		delay = village.relay(village.crew) if village else CONTACT_DELAY
-		bulletin = "召回令已发出，等待确认。"
 
 
 func _events() -> void:
@@ -210,6 +228,8 @@ func _advance() -> void:
 	var duration := clock - work_start
 	if duration > 0 and duration % 16 == 0:
 		bulletin = "传讯 · 仍在旧路上赶路。" if records[M.index(team.pos)] == 0 else "传讯 · 前方凿击声断续，仍在设法推进。"
+	if _captain():
+		return
 	if team.pos == goal:
 		_signal(true)
 		return
@@ -226,13 +246,15 @@ func _advance() -> void:
 		_signal(false)
 		return
 	var fresh := records[i] != 0 and not trail.has(i) and p != E.HOME
-	if fresh and (spent >= BUDGET or not in_range(p)):
+	if fresh and (spent >= limit()+4 or not in_range(p)):
 		_signal(false)
 		return
 	var kind := team.mountain.material[i]
 	if kind and team.mountain.health[i] == M.WORK[kind] and M.WORK[kind] >= 60:
 		bulletin = "传讯 · 岩面坚实，可能需要多花些时间。"
 	if kind:
+		if village:
+			village.strain(0.19 if village.season()!=3 else 0.26)
 		team.mountain.excavate(i, dig_power * (2 if bonus > 0 else 1))
 		bonus = maxi(0, bonus - 1)
 		if team.mountain.health[i]:
@@ -258,7 +280,7 @@ func _advance() -> void:
 		dispatch_note = "头顶有回声，值得向上追查。"
 	if not dispatch_note.is_empty():
 		bulletin = "传讯 · " + dispatch_note
-	# The captain may detour, but must request new orders after eight moves
+	# The captain may detour, but returns home after eight moves
 	# without improving the closest approach to a possibly impossible target.
 	var gap := _range_to_goal()
 	if gap < best_range:
@@ -268,10 +290,10 @@ func _advance() -> void:
 		detour += 1
 	if p == goal or (investigating and team.found.size() > discovered):
 		_signal(true)
-	elif spent >= BUDGET:
+	elif spent >= limit()+4:
 		_signal(false)
 	elif detour >= 8:
-		notes.append("连续绕行八格未能接近目标，队长决定暂停。")
+		notes.append("连续绕行八格未能接近目标，队长决定返村。")
 		_signal(false)
 
 
@@ -298,18 +320,22 @@ func _publish() -> void:
 		for id in village.crew:
 			team_names.append(village.people[id].name)
 		var stone := team.opened - start_work
+		lines.append("队长 %s · %s计划 · 最低 SAN %.0f → %.0f" % [team_names[0], PLANS[plan],start_san,village.min_san()])
 		village.settle(stone)
 		lines.append("同行  " + "、".join(team_names))
-		lines.append("领用 5 粮食，交回 %d 石料。" % stone)
+		lines.append("领用 5 行粮，石料与山铁各 +%d。" % stone)
 	lines.append_array(notes)
+	clue = E.NONE
 	for id in team.echoes:
 		if not team.found.has(id):
+			clue = team.echoes[id]
 			lines.append("在 %s 上方听到空响，可再派队调查。" % str(team.echoes[id]))
 	lines.append("西山村与东麓之间已有通路。" if victory else "带回沿途记录，已补绘村中地图。")
 	journals.append("\n".join(lines))
 	# Extend from the easternmost confirmed walkable point, never the hidden tip.
 	for i in records.size():
-		if records[i] == 0 and M.point(i).x > base.x and surveyed[i]:
+		var candidate := M.point(i)
+		if records[i] == 0 and surveyed[i] and (candidate.x > base.x or (candidate.x == base.x and absi(candidate.y-26) < absi(base.y-26))):
 			base = M.point(i)
 	frontier = base
 	state = State.READY
@@ -318,9 +344,11 @@ func _publish() -> void:
 
 
 func tick() -> void:
-	if state in [State.UNSURVEYED, State.READY, State.WAIT]:
+	if state in [State.UNSURVEYED, State.READY]:
 		return
 	clock += 1
+	if village and village.away:
+		village.strain(0.42 if hazards>0 else 0.10)
 	if delay > 0:
 		delay -= 1
 		if delay:
@@ -340,15 +368,7 @@ func tick() -> void:
 			else:
 				_advance()
 		State.SIGNAL:
-			state = State.WAIT
-			if reached and not investigating:
-				frontier = goal
-			bulletin = "简讯 · " + ("抵达目标。" if reached else "推进受阻。") + dispatch_note
-			bulletin += "请召回交图。" if spent >= BUDGET else "可续令或召回。"
-		State.RECALL:
-			team.recall()
-			state = State.RETURN
-			bulletin = "已接到回令，正沿旧路返村。"
+			_return_order("完成计划，带回测绘记录" if reached else "已至探索边界或前路受阻")
 		State.RETURN:
 			if hazards > 0:
 				hazards -= 1

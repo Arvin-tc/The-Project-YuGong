@@ -46,10 +46,10 @@ func landscape() -> void:
 		for x in range(0,1360,5):
 			var y := 111+layer*41+int(32*sin(x*0.013+layer*3)+19*sin(x*0.027+layer)+5*sin(x*0.21))
 			box(Vector2.ZERO,x,y,5,250,["91b4a0","719c87","547d66"][layer])
-	box(Vector2.ZERO,0,226,1360,540,"759552")
+	box(Vector2.ZERO,0,226,1360,540,["759552","608943","b89154","c6dadd"][v.season()])
 	for x in range(0,1360,23):
 		var y := 240+sin(x*1.4)*12
-		pine(Vector2(x,y),1.1+sin(x)*0.28,x%5==0)
+		pine(Vector2(x,y),1.1+sin(x)*0.28,v.season()==2 or x%5==0)
 	for j in 660:
 		var o := Vector2((j*371)%1360,241+(j*1297)%480)
 		box(o,0,0,5+j%5,3,"89a659" if j%3 else "658747")
@@ -74,7 +74,14 @@ func landscape() -> void:
 		for y in 10:
 			var p := screen(Vector2(x,y))
 			diamond(p,54,26,"987f45")
-			diamond(p-Vector2(0,2),54,26,["a4b65e","aabe65","98b05a"][(x*13+y*7)%3])
+			if not v.land.has(Vector2i(x,y)):
+				diamond(p-Vector2(0,2),54,26,["677457","546948","886647","8ba1aa"][v.season()])
+				for j in 3:
+					var rock := p+Vector2((x*13+y*7+j*17)%46-23,(x+j*7)%16-8)
+					diamond(rock,6,3,"495a50")
+					diamond(rock-Vector2(0,2),5,3,"a1a28a" if v.season()!=3 else "e2edf2")
+				continue
+			diamond(p-Vector2(0,2),54,26,["aabe65","98b05a","d9b555","e2eff2"][v.season()])
 			for j in 4:
 				var a := p+Vector2((x*17+y*5+j*19)%48-24,(y*7+j*11)%22-11)
 				box(a,0,0,5,3,"7e994a")
@@ -122,8 +129,8 @@ func building(o: Vector2,k: int,level: int) -> void:
 	match k:
 		1:
 			diamond(o,51,24,"8b6432")
-			diamond(o,45,20,"bb913e")
-			for x in 6:
+			diamond(o,45,20,"dbe8ec" if v.season()==3 else "bb913e")
+			for x in (0 if v.season()==3 else 6):
 				for y in 5:
 					var q := o + Vector2((x-y)*8-4,(x+y)*4-17)
 					box(q,-1,-10,3,11,"717338")
@@ -191,6 +198,6 @@ func draw_map() -> void:
 			building(o,b.kind,b.level)
 	if Rect2i(0,0,10,10).has_point(hover):
 		var p := screen(hover)
-		diamond(p,56,27,"ef6546aa" if placing>=0 and v.find_site(hover)>=0 else "fff3ac88")
-		if placing>=0 and v.find_site(hover)<0:
+		diamond(p,56,27,"ef6546aa" if placing>=0 and (v.find_site(hover)>=0 or not v.land.has(hover)) else "fff3ac88")
+		if placing>=0 and v.land.has(hover) and v.find_site(hover)<0:
 			building(p,placing,1)

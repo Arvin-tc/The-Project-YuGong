@@ -17,8 +17,7 @@ var note := ""
 
 var mouse := Vector2.ZERO
 
-var speed := 1
-var paused := false
+var reclaiming := false
 
 func _ready() -> void:
 	font = preload("res://sandbox.gd").get_ui_font()
@@ -29,23 +28,20 @@ func _ready() -> void:
 	_sync_pause()
 
 func _return() -> void:
-	mountain.paused = false
-	mountain.pause_btn.text = "暂停"
 	mountain.hide()
-	_sync_pause()
 	_close()
 
-func _sync_pause() -> void:
-	mountain.set_process(not paused and mode == "")
 
-func _process(delta: float) -> void:
-	if not paused and mode == "" and not mountain.paused and (not mountain.visible or mountain.tools.visible):
-		v.tick(minf(delta,0.1)*speed)
+func _sync_pause() -> void:
+	mountain.set_process(mode == "")
+
+func _process(_delta: float) -> void:
 	if not mountain.visible:
 		queue_redraw()
 
 func _open(panel: String) -> void:
 	mode = panel
+	reclaiming = false
 	note = ""
 	page = 0
 	placing = -1
@@ -62,9 +58,6 @@ func _close() -> void:
 
 func _go() -> void:
 	_close()
-	paused = false
-	mountain.paused = false
-	mountain.pause_btn.text = "暂停"
 	mountain.show()
 	_sync_pause()
 
@@ -75,7 +68,7 @@ func _unhandled_key_input(e: InputEvent) -> void:
 		KEY_ESCAPE: _close()
 		KEY_SPACE:
 			if mode == "":
-				paused = not paused
+				mountain._pause()
 				_sync_pause()
 
 func _gui_input(e: InputEvent) -> void:
@@ -97,6 +90,9 @@ func _gui_input(e: InputEvent) -> void:
 			return
 	if mode != "":
 		return
+	if reclaiming:
+		v.last_report = v.reclaim(hover)
+		return
 	if placing >= 0:
 		var error := v.build(placing,hover)
 		if error != "":
@@ -113,6 +109,14 @@ func _gui_input(e: InputEvent) -> void:
 					i=j
 		if i>=0:
 			_detail(i)
+
+func _buy() -> void:
+	if v.purchases<2 and v.stock[3] <= v.daily_need()*2 and v.pay(Vector3i(80,0,0)):
+		v.stock[3] += 5
+		v.purchases += 1
+		v.last_report = "购入 5 粮"
+	else:
+		v.last_report = "铜钱不足或无需救济"
 
 func _detail(i: int) -> void:
 	chosen = i
@@ -164,6 +168,8 @@ func _cost(c: Vector3i) -> String:
 func _describe(k: int,l: int) -> String:
 	if k==0:
 		return "可住 %d 人" % (3+l)
+	if k==1:
+		return ("冬季休耕" if v.season()==3 else "日产上限 %.2f"%((4+2*(l-1))*V.HARVEST[v.season()]))
 	if k==5:
 		return "到岗知识 +%d，上限 20" % l
 	return "到岗%s +%d" % [V.GOODS[V.PRODUCT[k]],V.YIELD[k]*l]
@@ -177,22 +183,31 @@ func _draw() -> void:
 	_txt(34,35,"西 山 村",25,GOLD)
 	_txt(34,60,"愚公移山   /   村庄经营",14,SOFT)
 	for j in 5:
-		var x := 241+j*167
+		var x := 215+j*148
 		var col: Color = [GOLD,Color("#e3b888"),Color("#b9ced7"),Color("#eddb77"),JADE][j]
 		diamond(Vector2(x,39),10,12,col.to_html())
 		_txt(x+20,31,"人口 / 床位" if j==4 else V.GOODS[j],14,SOFT)
 		_txt(x+20,59,"%d / %d"%[v.people.size(),v.capacity()] if j==4 else str(v.stock[j]),23,col)
-	_button(1122,19,90,40,"继续" if paused else "暂停",func(): paused=not paused; _sync_pause())
-	_button(1224,19,98,40,"%d× 村速"%speed,func(): speed=1 if speed==3 else speed+1)
+	_txt(971,31,"山铁",14,SOFT)
+	_txt(971,59,str(v.ore),23,GOLD)
+	var winter_need := ceili(v.people.size()*1.25*V.DAYS)
+	_txt(1034,31,"整冬口粮",14,SOFT)
+	_txt(1034,59,str(winter_need),23,JADE if v.stock[3]>=winter_need else GOLD)
+	_button(1122,19,90,40,"继续" if mountain.paused else "暂停",mountain._pause)
+	_button(1224,19,98,40,"%d×"%mountain.speed,mountain._speed)
 	draw_rect(Rect2(0,689,1360,111),DARK)
-	_txt(34,719,v.last_report,16,JADE)
-	_txt(34,759,"第 %d 日   ·   %s" % [1+int(v.time/60), "村务暂停" if paused else "村民劳作中"],19,GOLD)
+	_txt(34,719,"断粮 · 士气下降，通勤减速" if v.missed>0 else v.last_report,16,GOLD if v.missed>0 else JADE)
+	_txt(34,757,v.date_text(),18,GOLD)
+	_txt(34,782,"停时" if mountain.paused else "今日收粮 %d · 日耗 %.0f"%[v.today_food,v.daily_need()],14,SOFT)
+	_button(761,696,175,33,"开垦 · 3 山铁",func(): _close(); reclaiming=true,false,15)
+	if v.purchases<2 and v.stock[3]<=v.daily_need()*2:
+		_button(510,696,231,33,"本季余%d次  80钱换5粮"%(2-v.purchases),_buy,false,15)
 	_button(289,736,130,47,"建造",_open.bind("build"))
 	_button(432,736,148,47,"建筑一览",_open.bind("list"))
 	_button(593,736,153,47,"挖掘队  5人",_open.bind("crew"))
 	_button(760,736,177,47,"进入挖山  →",_go,true)
 	_txt(965,718,"一队   /   "+mountain.game.STATUS[mountain.game.state],16,GOLD)
-	_txt(965,754,"远征中 · 五人离岗" if v.away else "开挖力 %d   ·   出发耗粮 5"%v.power(v.crew),16)
+	_txt(965,754,"远征中 · 五人离岗" if v.away else "最低 SAN %d · 出发需 55  ·  备粮 5"%int(v.min_san()),16)
 	_txt(965,779,"已有新日志，进入挖山查看" if mountain.book.visible else "点建筑管理岗位与升级",14,SOFT)
 	if (v.away or mountain.book.visible) and placing<0 and v.find_site(hover)<0:
 		_rect(Rect2(377,88,606,44),DARK)
@@ -205,6 +220,9 @@ func _draw() -> void:
 			if b.kind>0 and v.occupants(i).all(func(id): return v.busy(id)):
 				_rect(Rect2(pos.x-24,pos.y-72,48,21),DARK)
 				_txt(pos.x-17,pos.y-56,"缺工",14,GOLD)
+	if reclaiming:
+		_rect(Rect2(340,136,680,41),DARK)
+		_txt(370,164,"点选与村地相邻的荒地 · 每格 3 山铁 · 右键结束开垦",17,GOLD)
 	if mode != "":
 		_modal()
 	elif placing>=0:
@@ -231,7 +249,7 @@ func _modal() -> void:
 				building(Vector2(x+77,y+90),k,1)
 				_txt(x+142,y+55,V.TYPES[k],22)
 				_txt(x+142,y+91,_describe(k,1),15,JADE)
-				_txt(x+35,y+149,_cost(V.PRICE[k]),17,GOLD)
+				_txt(x+35,y+149,_cost(V.PRICE[k])+("  铁 2" if k==1 else ""),16,GOLD)
 				_button(x+29,y+176,286,47,"选择位置",_place.bind(k))
 		"detail":
 			_detail_panel()
@@ -278,7 +296,7 @@ func _detail_panel() -> void:
 		_txt(730,y+28,V.SKILL[p.skill],17,SOFT)
 		_txt(946,y+28,"远征中" if v.busy(p.id) else _post(p),17,JADE)
 	if b.level<3:
-		_button(145,576,318,48,"升级   "+_cost(V.PRICE[b.kind]*b.level),_upgrade,true)
+		_button(145,576,318,48,"升级   "+_cost(V.PRICE[b.kind]*b.level)+" 铁%d"%(2*b.level),_upgrade,true,15)
 	else:
 		_txt(225,603,"已达最高等级",18,GOLD)
 	if home:
@@ -286,7 +304,7 @@ func _detail_panel() -> void:
 	else:
 		_button(520,576,410,48,"调入或调离居民",_open.bind("staff"))
 	_button(972,576,211,48,"全部建筑",_open.bind("list"))
-	_txt(146,699,"生产按每人到岗结算。专业对口额外产出 1 份，升级提高产量或教学速度。",16,SOFT)
+	_txt(146,699,"稻田按到岗人数及田地上限收粮。春 100% · 夏 125% · 秋 175% · 冬停产，冬季口粮增加 25%。",16,SOFT)
 
 func _upgrade() -> void:
 	note = v.upgrade(chosen)
@@ -318,13 +336,13 @@ func _roster() -> void:
 			var p := v.people[draft[j]]
 			_button(x,137,201,127,"",func(): slot=j,j==slot)
 			var color := DARK if slot==j else PALE
-			_txt(x+16,165,"席位 %02d"%(j+1),14,color)
+			_txt(x+16,165,"队长" if j==0 else "席位 %02d"%(j+1),14,color)
 			_txt(x+16,204,p.name,24,color)
 			_txt(x+16,241,"%s    挖掘 %d"%[V.SKILL[p.skill],p.dig],16,color)
 			draw_set_transform(Vector2(x+155,214),0,Vector2.ONE*1.9)
 			walker({"id":p.id,"location":Vector2.ONE,"walking":false},true)
 			draw_set_transform(Vector2.ZERO,0,Vector2.ONE)
-		_txt(147,692,"开挖力 %d   ·   传令 %d 拍   ·   出征期间原岗位停产"%[v.power(draft),v.relay(draft)],17,JADE)
+		_txt(147,692,"开挖力 %d   ·   传令 %d 拍   ·   队长知识影响返程时机 · 五人离岗"%[v.dig_rate(draft),v.relay(draft)],17,JADE)
 		if not v.away:
 			_button(1005,662,208,46,"保存五人编队",_save,true)
 	else:
@@ -349,7 +367,7 @@ func _roster() -> void:
 			status = "调离"
 		if v.busy(id):
 			status = "出征"
-		var cells := [p.name,_post(p),V.SKILL[p.skill],p.dig,p.knowledge,p.morale,p.san,status]
+		var cells := [p.name,_post(p),V.SKILL[p.skill],p.dig,p.knowledge,int(p.morale),int(p.san),status]
 		_button(144,y,1070,40,"",_select.bind(id) if team else _job.bind(id))
 		for j in cells.size():
 			_txt(xs[j],y+26,str(cells[j]),16,GOLD if j==7 else PALE)

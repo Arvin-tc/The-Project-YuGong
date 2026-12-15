@@ -22,7 +22,7 @@ var index := 0
 var orders: Array[Button] = []
 var echo_btn: Button
 var survey: Button
-var recall: Button
+var plan_btn: Button
 var speed_btn: Button
 var pause_btn: Button
 var log_btn: Button
@@ -31,7 +31,6 @@ var fast: Button
 var skipping := false
 var speed := 1
 var paused := false
-var timer := 0.0
 var hover := -1
 
 
@@ -40,7 +39,7 @@ func _ready() -> void:
 	add_child(tools)
 	tools.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	survey = _button(tools, "山前探查", 471, 32, 108, _survey)
-	recall = _button(tools, "召回  R", 588, 32, 91, _recall)
+	plan_btn = _button(tools, "常规", 588, 32, 91, _plan)
 	speed_btn = _button(tools, "1×", 688, 32, 59, _speed)
 	pause_btn = _button(tools, "暂停", 756, 32, 75, _pause)
 	log_btn = _button(tools, "探索日志", 840, 32, 114, _log)
@@ -50,7 +49,7 @@ func _ready() -> void:
 		_button(tools, "回村经营", 1186, 32, 115, func(): back_to_village.emit())
 	for k in 4:
 		var d: Vector2i = [Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT][k]
-		orders.append(_button(tools, ["向东推进", "向上探查", "向下探查", "向西折返"][k], 72 + 104*k, 754, 96, _send.bind(d)))
+		orders.append(_button(tools, ["向东推进", "向上探查", "向下探查", "向西探查"][k], 72 + 104*k, 754, 96, _send.bind(d)))
 	echo_btn = _button(tools, "循声探查", 488, 754, 103, _echo)
 	fast = _button(tools, "等到下条消息  F", 811, 754, 176, _skip)
 	_setup_book()
@@ -135,9 +134,9 @@ func _survey() -> void:
 	_sync()
 
 
-func _recall() -> void:
-	skipping = false
-	game.recall()
+func _plan() -> void:
+	game.plan = (game.plan+1)%3
+	game.bulletin = "计划：%s · 半径 %d 格 · SAN 预留至少 %d 点。队长会根据返程距离提前撤退。" % [F.PLANS[game.plan],game.limit(),F.RESERVE[game.plan]]
 	_sync()
 
 
@@ -163,7 +162,6 @@ func _reset() -> void:
 	var village := game.village
 	game = F.new(game.seed_id + 1)
 	game.village = village
-	timer = 0.0
 	if paused:
 		_pause()
 	_sync()
@@ -180,43 +178,51 @@ func _echo() -> void:
 
 
 func _skip() -> void:
-	if not paused and game.state not in [S.READY,S.WAIT,S.UNSURVEYED]:
+	if not paused and game.state not in [S.READY,S.UNSURVEYED]:
 		skipping = not skipping
 		_sync()
 
 
 func _sync() -> void:
-	fast.visible = game.state not in [S.READY,S.WAIT,S.UNSURVEYED]
+	fast.visible = game.state not in [S.READY,S.UNSURVEYED]
 	if not fast.visible or paused:
 		skipping = false
 	fast.text = "取消快进  F" if skipping else "等到下条消息  F"
 	for b in orders:
-		b.disabled = game.state not in [S.READY,S.WAIT] or game.remaining() == 0
-	echo_btn.disabled = game.state != S.WAIT or game.clue == E.NONE or game.remaining() == 0
+		b.disabled = game.state != S.READY
+	echo_btn.disabled = game.state != S.READY or game.clue == E.NONE
 	reset_btn.disabled = game.village != null and game.village.away
 	survey.disabled = game.state != S.UNSURVEYED
-	recall.disabled = game.state not in [S.SENDING,S.WORK,S.SIGNAL,S.WAIT]
+	plan_btn.disabled = game.state not in [S.READY,S.UNSURVEYED]
+	plan_btn.text = F.PLANS[game.plan]+" ▾"
 	log_btn.disabled = game.journals.is_empty()
 	log_btn.text = "日志 · %d" % game.journals.size()
 	queue_redraw()
 
 
+# One fixed clock drives both the village and the mine, including fast-forward.
+var fraction := 0.0
+var substep := 0
 func _process(delta: float) -> void:
-	if not tools.visible or paused or game.state in [S.READY,S.WAIT,S.UNSURVEYED]:
+	if paused or (not tools.visible and is_visible_in_tree()):
 		return
-	timer += delta * speed
-	if timer >= 0.22 or skipping:
-		timer = 0
+	fraction += minf(delta,0.25) * (12 if skipping else speed)
+	while fraction >= 0.05-0.0000001:
+		fraction -= 0.05
+		if game.village:
+			game.village.tick(0.05)
+		substep = (substep + 1) % 5
+		if substep != 0:
+			continue
 		var count := game.journals.size()
 		var last := game.bulletin
-		for n in (3 if skipping else 1):
-			game.tick()
-			if game.bulletin != last or game.state in [S.WAIT,S.READY]:
-				skipping = false
-				break
+		game.tick()
+		if game.bulletin != last or game.state == S.READY:
+			skipping = false
+		_sync()
 		if game.journals.size() > count:
 			_log()
-		_sync()
+			break
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
@@ -229,7 +235,6 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	elif tools.visible:
 		match event.physical_keycode:
 			KEY_SPACE: _pause()
-			KEY_R: _recall()
 			KEY_L: _log()
 			KEY_F: _skip()
 
@@ -242,8 +247,6 @@ func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.pressed:
 		if event.button_index == MOUSE_BUTTON_LEFT and hover >= 0:
 			game.order(p)
-		elif event.button_index == MOUSE_BUTTON_RIGHT:
-			_recall()
 	_sync()
 
 
@@ -263,7 +266,8 @@ func _draw() -> void:
 	_label(73,70,"远征指挥   /   山种 %03d" % game.seed_id,15,MUTED)
 	_label(262,43,"一队   ·   五人",18)
 	if game.village:
-		_label(361,43,"粮 %d"%game.village.stock[3],15,GOLD)
+		_label(375,43,"粮 %d"%game.village.stock[3],15,GOLD)
+		_label(72,22,game.village.date_text(),14,JADE)
 	_label(262,70,"暂停中" if paused else F.STATUS[game.state],16,JADE)
 	draw_rect(Rect2(MAP,Vector2(1216,608)),Color("#17282f"))
 	# The map consumes only delivered records and the coarse field sketch.
@@ -280,9 +284,9 @@ func _draw() -> void:
 	for y in range(0,32,4):
 		_label(42,119+y*TILE,str(y),13,MUTED)
 		draw_line(_at(Vector2i(0,y)),_at(Vector2i(64,y)),Color("#33474c"))
-	if game.state in [S.READY, S.WAIT] and game.remaining() > 0:
+	if game.state == S.READY:
 		for x in M.WIDTH:
-			var dy := F.BUDGET - absi(x - game.base.x)
+			var dy := game.limit() - absi(x - game.base.x)
 			if dy < 0:
 				continue
 			var top := maxi(0, game.base.y - dy)
@@ -313,14 +317,14 @@ func _draw() -> void:
 		_label(469,362,"山中尚无记录",28,GOLD)
 		_label(469,400,"先探查山势，再下方向令或点选目标。",18)
 		_label(469,434,"前线只传简讯，队员回村后才会补绘地图。",16,MUTED)
-	if game.state in [S.SENDING, S.WORK, S.SIGNAL, S.RECALL, S.RETURN]:
+	if game.state in [S.SENDING, S.WORK, S.SIGNAL, S.RETURN]:
 		var dots := "·".repeat(1 + floori(game.clock / 3.0) % 3)
 		_label(1050,777,"本次远征  %d 拍  %s" % [game.clock-game.started,dots],15,JADE)
 	if game.victory:
 		_label(274,19,"西山村与东麓已贯通",16,JADE)
 	_label(72,740,game.bulletin,17,GOLD)
-	if game.state in [S.READY,S.WAIT]:
-		_label(610,781,"方向令最多 8 格   ·   开拓余量 %d / 16   ·   旧路免费   ·   右键召回交图" % game.remaining(),15,MUTED)
+	if game.state == S.READY:
+		_label(610,781,"%s计划  ·  半径 %d 格  ·  队长自主返村  ·  顶部切换计划" % [F.PLANS[game.plan],game.limit()],15,MUTED)
 	else:
 		_label(610,781,"返村后补绘地图",15,MUTED)
 	if hover >= 0:

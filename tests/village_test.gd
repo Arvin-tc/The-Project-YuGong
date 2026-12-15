@@ -27,6 +27,8 @@ func _run():
 	assert(s.mode=="build")
 	await click(620,350)
 	assert(s.placing==1)
+	assert(v.build(1,Vector2i(5,5))!="")
+	v.ore=6
 	var old=v.stock.duplicate()
 	assert(v.build(1,Vector2i(2,4))!="")
 	assert(v.stock==old)
@@ -63,7 +65,7 @@ func _run():
 	for i in 12:f.tick()
 	var food=v.stock[3]
 	f.send_direction(Vector2i.RIGHT)
-	assert(v.away and food-v.stock[3]==5 and f.dig_power==v.power(v.crew))
+	assert(v.away and food-v.stock[3]==5 and f.dig_power==v.dig_rate(v.crew))
 	assert(not v.assign(0,2) and not v.set_crew([0,1,2,3,4]))
 	s._return()
 	assert(not s.mountain.visible)
@@ -71,14 +73,9 @@ func _run():
 	var at=v.people[0].location
 	for t in 500:v.tick(0.05)
 	assert(v.stock[0]>before[0] and v.people[0].location==at)
-	for i in 300:f.tick()
-	assert(f.state==F.State.WAIT)
-	f.send_direction(Vector2i.RIGHT)
-	assert(f.state==F.State.SENDING)
 	var stone=v.stock[2]
-	for i in 300:f.tick()
-	f.recall()
-	for i in 150:f.tick()
+	for i in 500:f.tick()
+	assert(f.state==F.State.READY)
 	assert(not v.away and v.people[0].job==9 and f.team.opened>0)
 	assert(v.stock[2]==stone+f.team.opened)
 	assert(f.journals[0].contains("阿山"))
