@@ -50,7 +50,7 @@ const ZONES := [
 	{"name":"松风坡","flora":"松林、车前草","fauna":"雉鸡","rock":"松土、紧土","event":"雉群惊飞","note":"循足印找到野粟，归村带回 2 粮。","effect":"粮","amount":2,"art":5,"x":8,"y":26,"item":"雉羽","hook":"春季山火","color":"8b9d65"},
 	{"name":"滴水窟","flora":"洞苔、石韦","fauna":"菊头蝠","rock":"硬岩、软夹层","event":"听水辨缝","note":"蝠群从东壁飞出，顺纹凿击加倍 6 次。","effect":"凿","amount":6,"art":4,"x":15,"y":26,"item":"洞苔","hook":"药草生长","color":"548f89"},
 	{"name":"白砾坪","flora":"黄栌、荆条","fauna":"岩羊","rock":"碎石、硬岩","event":"岩羊踏石","note":"落石占道，清路 6 拍。捡到的角壳可留作标本。","effect":"阻","amount":6,"art":2,"x":32,"y":26,"item":"羊角壳","hook":"暴雨滑坡","color":"b08c63"},
-	{"name":"悬松栈","flora":"侧柏、崖松","fauna":"红隼","rock":"软夹层、破碎带","event":"隼巢下的栈木","note":"拆回旧栈木 6 份，够建一座木拱。","effect":"木","amount":6,"art":0,"x":51,"y":20,"item":"隼羽","hook":"断栈与山风","color":"829c59"},
+	{"name":"悬松栈","flora":"侧柏、崖松","fauna":"红隼","rock":"软夹层、破碎带","event":"隼巢下的栈木","note":"拆回旧栈木 20 份，够撑住深处两三处顶板。","effect":"木","amount":20,"art":0,"x":51,"y":20,"item":"隼羽","hook":"断栈与山风","color":"829c59"},
 	{"name":"赤铁脊","flora":"铁线蕨、地衣","fauna":"石貂","rock":"硬岩、基岩","event":"废凿露矿","note":"认出红黑矿带，额外带回 5 山铁。","effect":"铁","amount":5,"art":1,"x":55,"y":26,"item":"赤铁矿样","hook":"矿脉深处的异宝","color":"b76543"},
 	{"name":"青鳞河","flora":"水苔、藻膜","fauna":"溪蟹","rock":"碎石、破碎带","event":"暗河涨水","note":"涉水耗时 12 拍，过滩后沿砂层加倍凿击 8 次。","effect":"水","amount":12,"art":4,"x":53,"y":29,"item":"蟹蜕","hook":"洪峰与引流","color":"4387a2"},
 	{"name":"回雷峡","flora":"卷柏、岩衣","fauna":"穴鸮","rock":"破碎带、硬岩","event":"空谷回雷","note":"震落碎石，清障 10 拍。北侧回声提示可绕行。","effect":"阻","amount":10,"art":2,"x":86,"y":26,"item":"鸮羽","hook":"地震与余震","color":"99718a"},

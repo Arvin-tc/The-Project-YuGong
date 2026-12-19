@@ -18,6 +18,8 @@ var note := ""
 var mouse := Vector2.ZERO
 
 var reclaiming := false
+var scenery = preload("res://village_art.gd").new()
+var scenery_key := []
 
 func _ready() -> void:
 	font = preload("res://sandbox.gd").get_ui_font()
@@ -25,6 +27,12 @@ func _ready() -> void:
 	mountain.hide()
 	add_child(mountain)
 	mountain.back_to_village.connect(_return)
+	scenery.scenery_only = true
+	scenery.v = v
+	scenery.show_behind_parent = true
+	scenery.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(scenery)
+	move_child(scenery,0)
 	_sync_pause()
 
 func _return() -> void:
@@ -36,8 +44,13 @@ func _sync_pause() -> void:
 	mountain.set_process(mode == "")
 
 func _process(_delta: float) -> void:
+	scenery.visible = not mountain.visible
 	if not mountain.visible:
 		queue_redraw()
+		var key := [v.season(),v.land.size()]
+		if key != scenery_key:
+			scenery_key = key
+			scenery.queue_redraw()
 
 func _open(panel: String) -> void:
 	mode = panel
@@ -196,7 +209,7 @@ func _draw() -> void:
 	_button(1122,19,90,40,"继续" if mountain.paused else "暂停",mountain._pause)
 	_button(1224,19,98,40,"%d×"%mountain.speed,mountain._speed)
 	draw_rect(Rect2(0,689,1360,111),DARK)
-	_txt(34,719,"断粮 · 士气下降，通勤减速" if v.missed>0 else v.last_report,16,GOLD if v.missed>0 else JADE)
+	_txt(34,719,"断粮 · 士气下降，通勤减速" if v.hunger>0 else v.last_report,16,GOLD if v.hunger>0 else JADE)
 	_txt(34,757,v.date_text(),18,GOLD)
 	_txt(34,782,"停时" if mountain.paused else "今日收粮 %d · 日耗 %.0f"%[v.today_food,v.daily_need()],14,SOFT)
 	_button(761,696,175,33,"开垦 · 3 山铁",func(): _close(); reclaiming=true,false,15)
@@ -206,8 +219,8 @@ func _draw() -> void:
 	_button(432,736,148,47,"建筑一览",_open.bind("list"))
 	_button(593,736,153,47,"挖掘队  5人",_open.bind("crew"))
 	_button(760,736,177,47,"进入挖山  →",_go,true)
-	_txt(965,718,"一队   /   "+mountain.game.STATUS[mountain.game.state],16,GOLD)
-	_txt(965,754,"远征中 · 五人离岗" if v.away else "最低 SAN %d · 出发需 55  ·  备粮 5"%int(v.min_san()),16)
+	_txt(965,718,"东西贯通   /   山路已成" if mountain.game.victory else "一队   /   "+mountain.game.STATUS[mountain.game.state],16,GOLD)
+	_txt(965,754,"远征中 · 五人离岗" if v.away else "最低 SAN %d · 出发需 55，宜 80 · 备粮 5"%int(v.min_san()),16)
 	_txt(965,779,"已有新日志，进入挖山查看" if mountain.book.visible else "点建筑管理岗位与升级",14,SOFT)
 	if (v.away or mountain.book.visible) and placing<0 and v.find_site(hover)<0:
 		_rect(Rect2(377,88,606,44),DARK)

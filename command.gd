@@ -114,7 +114,7 @@ func _toggle_passage() -> void:
 	queue_redraw()
 
 func _draft(title: String,body: String,action: Callable,target := E.NONE) -> void:
-	if draft.visible or book.visible:
+	if draft.visible or book.visible or finale.visible:
 		return
 	choice = title
 	instruction = body
@@ -144,6 +144,11 @@ func _propose(p: Vector2i, echo := false) -> void:
 		body = "命令送达前仍按原令行事。若队长已撤离，此令作废。"
 		if game.danger():
 			body = "避开险段，碎石留在原地。队长将另择路线。"
+	elif game.village:
+		var now := game.outlook()
+		body += "\n撤退线约 %d SAN，到前线约够凿 %d 格坚岩。" % [now.line,now.cells]
+		if now.tired:
+			body += "建议先休整到 80。"
 	_draft("循 声 令" if echo else title,body,_dispatch,p)
 
 func _dispatch() -> void:
@@ -279,10 +284,14 @@ func _gather_order(i: int) -> void:
 	_draft("采 集 令",body,game.gather.bind(i),target)
 	passage.hide()
 
+# The map is drawn at 0.8 scale. An icon's own origin has to go through it too.
+func _pin_transform(center: Vector2) -> Transform2D:
+	return Transform2D(0,Vector2.ONE*0.8,0,Vector2(40,143)+(center-MAP)*0.8)
+
 func _pin(center: Vector2,kind: int,available: bool) -> void:
 	var tone: Color = G.COLORS[kind] if available else Color("#99988b")
 	draw_circle(center,8.8,BASE)
-	draw_set_transform(center,0,Vector2.ONE)
+	draw_set_transform_matrix(_pin_transform(center))
 	match kind:
 		G.PLANT:
 			draw_colored_polygon(PackedVector2Array([Vector2(-5,3),Vector2(-4,-2),Vector2(0,-5),Vector2(6,-6),Vector2(5,0),Vector2(2,4),Vector2(-3,5)]),tone)
@@ -361,6 +370,7 @@ func _ready() -> void:
 	release = _button(tools,"交给队长",224,724,112,_release)
 	release.tooltip_text = "结束等待，由队长按原计划返村。"
 	_setup_book()
+	_setup_finale()
 	_sync()
 
 
@@ -436,8 +446,53 @@ func _log() -> void:
 
 func _close() -> void:
 	book.hide()
+	if game.victory and not finale_seen:
+		finale_seen = true
+		finale.show()
+	else:
+		tools.show()
+	queue_redraw()
+
+# Closing scroll after the last journal. Time stands still while it is open.
+var finale := Control.new()
+var finale_seen := false
+
+func _setup_finale() -> void:
+	add_child(finale)
+	finale.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_button(finale,"再开一局",472,620,154,func(): get_tree().reload_current_scene())
+	_button(finale,"继续经营  Esc",738,620,154,_end_finale)
+	finale.hide()
+
+func _end_finale() -> void:
+	finale.hide()
 	tools.show()
 	queue_redraw()
+	if game.village:
+		back_to_village.emit()
+
+func _draw_finale() -> void:
+	draw_rect(Rect2(0,0,1360,800),Color(0.03,0.02,0.01,0.78))
+	_paper(Rect2(332,61,696,640))
+	_art(0,Rect2(351,81,658,170),0.9)
+	_ink(541,312,"东 西 贯 通",50,CIN)
+	_ink(448,352,"子子孙孙无穷匮也，而山不加增，何苦而不平？",21)
+	_ink(798,380,"《列子 · 汤问》",15)
+	draw_line(Vector2(379,399),Vector2(981,399),Color(FRAME,0.55))
+	var m := game.team.mountain
+	var lines := PackedStringArray(["远征 %d 趟      开挖 %d 格"%[game.journals.size(),game.team.opened],
+		"木拱 %d 座      营地 %d 处      塌方 %d 次"%[m.arches.size(),game.camps.size(),m.collapsed_count]])
+	if game.village:
+		var v = game.village
+		lines[0] = v.date_text().get_slice("  ",0)+"      "+lines[0]
+		var names := PackedStringArray()
+		for id in v.crew:
+			names.append(v.people[id].name)
+		lines.append("村民 %d 人      标本 %d 种"%[v.people.size(),v.specimens.size()])
+		lines.append("末次同行      "+" · ".join(names))
+	for k in lines.size():
+		_ink(411,440+k*38,lines[k],20)
+	_seal(Vector2(926,462),1.0)
 
 
 func _switch() -> void:
@@ -479,10 +534,10 @@ func _send(direction: Vector2i) -> void:
 
 
 func _echo() -> void:
-	if game.clue != E.NONE:
-		var p := game.clue+Vector2i.UP*4
-		while not game.in_range(p) and p.y<game.clue.y:
-			p.y+=1
+	var p := game.echo_target()
+	if p != E.NONE:
+		if not _on_sheet(p):
+			_focus(p.x)
 		_propose(p,true)
 	_sync()
 
@@ -513,8 +568,9 @@ func _sync() -> void:
 		var b := safety[k]
 		var action := k+1
 		b.visible = game.danger() and (action == R.BACK or (game.state == S.BLOCKED)==(action == R.CLEAR))
-		b.disabled = game.eta > 0 or (action == R.BRACE and field and game.village.stock[1]<F.ARCH_WOOD)
-	safety[R.BRACE-1].text = "支护 · 4 木"
+		b.disabled = game.eta > 0 or (action == R.BRACE and field and game.village.stock[1]<game.brace_cost())
+	safety[R.BRACE-1].text = "支护 · %d 木" % game.brace_cost()
+	safety[R.BRACE-1].tooltip_text = "消耗 %d 木，架设 8 拍。同层再保护两格。越往山里，运木越费。" % game.brace_cost()
 	safety[R.PUSH-1].text = "抢进 · %d%% 塌" % game.risk
 	camp.visible = field and not game.danger() and game.gathering<0
 	camp.disabled = game.team.ledge>=0 or not game.can_send() or game.provisioned
@@ -600,7 +656,10 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		elif event.physical_keycode in [KEY_ENTER,KEY_KP_ENTER]:
 			_stamp()
 		return
-	if book.visible and event.physical_keycode == KEY_ESCAPE:
+	if finale.visible:
+		if event.physical_keycode == KEY_ESCAPE:
+			_end_finale()
+	elif book.visible and event.physical_keycode == KEY_ESCAPE:
 		_close()
 	elif tools.visible:
 		match event.physical_keycode:
@@ -770,6 +829,8 @@ func _draw() -> void:
 		_site_tip(hover)
 	if draft.visible:
 		_draw_draft()
+	elif finale.visible:
+		_draw_finale()
 	elif book.visible:
 		draw_rect(Rect2(0,0,1360,800),Color(0,0,0,0.7))
 		_paper(Rect2(book.position,book.size))
@@ -814,7 +875,7 @@ func _draw_dispatch() -> void:
 		info = area.name+" · "+area.rock
 		detail = area.flora+" / "+area.fauna
 	if game.danger():
-		info = "支护保三格，耗 4 木。" if game.state==S.CRACK else "清障后继续原计划。"
+		info = "支护保三格，耗 %d 木。" % game.brace_cost() if game.state==S.CRACK else "清障后继续原计划。"
 		detail = "抢进失败约损 8 SAN。" if game.state==S.CRACK else "清障不重复产出山铁。"
 	elif not ready:
 		info = area.name+" · "+str(game.reported)+" 附近"
@@ -852,7 +913,13 @@ func _draw_dispatch() -> void:
 	if game.village:
 		var v = game.village
 		var san: float = v.min_san() if ready else game.report_san
-		_label(42,700,"队长 %s   /   五人    ·    最低 SAN %s%d    ·    %s"%[v.people[v.crew[0]].name,"" if ready else "约 ",roundi(san),"出发需 55 SAN、5 粮" if ready else "本趟已行 %d 拍"%(game.clock-game.started)],15,PAPER)
+		var plan_text := "本趟已行 %d 拍"%(game.clock-game.started)
+		if game.victory:
+			plan_text = "山路已成"
+		elif ready:
+			var now := game.outlook()
+			plan_text = "出发需 55 SAN、5 粮    ·    到前线约够凿 %d 格坚岩%s"%[now.cells,"，宜先休整" if now.tired else ""]
+		_label(42,700,"队长 %s   /   五人    ·    最低 SAN %s%d    ·    %s"%[v.people[v.crew[0]].name,"" if ready else "约 ",roundi(san),plan_text],15,PAPER)
 
 func _rubble(a: Vector2) -> void:
 	for offset in [Vector2(5,13),Vector2(13,13),Vector2(9,6)]:

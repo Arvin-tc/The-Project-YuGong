@@ -30,6 +30,8 @@ var specimens := {}
 var appetite := 0.0
 var harvest := 0.0
 var missed := 0
+# Meals owed right now. Capped, so one bad winter cannot slow the fields for years.
+var hunger := 0
 var purchases := 0
 var today_food := 0
 var yesterday_food := 0
@@ -75,13 +77,18 @@ func _subsistence(delta: float) -> void:
 		if stock[3] > 0:
 			stock[3] -= 1
 			missed = maxi(0,missed-1)
+			hunger = maxi(0,hunger-1)
 		else:
 			missed += 1
+			hunger = mini(people.size(),hunger+1)
 			for p in people:
 				p.morale = maxi(15,p.morale-2)
 	for p in people:
-		if not busy(p.id) and stock[3]>0:
-			p.san = minf(100.0,p.san + delta*0.85)
+		if busy(p.id):
+			continue
+		# Rest still helps on an empty stomach, at less than a third of the pace.
+		p.san = minf(100.0,p.san + delta*(0.85 if stock[3]>0 else 0.26))
+		if stock[3]>0:
 			p.morale = minf(100.0,p.morale + delta*0.045)
 
 func _farm(b: Dictionary, specialist: bool) -> void:
@@ -249,12 +256,12 @@ func depart() -> String:
 	last_report = "五人出征，原岗位暂时停工，已拨 5 粮食。"
 	return ""
 
-func settle(rock: int) -> void:
+func settle(stone: int, iron: int) -> void:
 	if not away:
 		return
 	away = false
-	stock[2]+=rock
-	ore += rock
+	stock[2] += stone
+	ore += iron
 	for id in crew:
 		var p := people[id]
 		p.cell = sites[p.home].door
@@ -263,7 +270,7 @@ func settle(rock: int) -> void:
 		p.wait = 0.0
 		p.walking = false
 		p.outbound = true
-	last_report = "一队归村，石料与山铁各 +%d，已复工。" % rock
+	last_report = "一队归村，石料 +%d，山铁 +%d，已复工。" % [stone,iron]
 
 func tick(delta: float) -> void:
 	_subsistence(delta)
@@ -282,7 +289,7 @@ func tick(delta: float) -> void:
 			p.progress = 0.0
 		p.walking = not p.route.is_empty()
 		if p.walking:
-			p.progress += delta*3.6*(0.6 if missed>0 else 1.0)
+			p.progress += delta*3.6*(0.6 if hunger>0 else 1.0)
 			p.location = Vector2(p.cell).lerp(Vector2(p.route[0]),minf(1.0,p.progress))
 			if p.progress < 1.0:
 				continue
