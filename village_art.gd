@@ -40,6 +40,14 @@ func pine(o: Vector2,scale_factor: float,autumn: bool) -> void:
 		box(a,-6,y-10,6,3,"f8cc65" if autumn else "81ad65")
 	draw_set_transform(Vector2.ZERO,0,Vector2.ONE)
 
+# Scenery is some 4,000 shapes that change only with the season or new land.
+# The village keeps it on a child canvas, so Godot can reuse the drawing.
+var scenery_only := false
+
+func _draw() -> void:
+	if scenery_only:
+		landscape()
+
 func landscape() -> void:
 	draw_rect(Rect2(0,0,1360,800),Color("b7d2bb"))
 	for layer in 3:
@@ -177,7 +185,6 @@ func walker(p: Dictionary, portrait := false) -> void:
 		box(o,-6,-23,12,2,"ffca43")
 
 func draw_map() -> void:
-	landscape()
 	var items: Array = []
 	for i in v.sites.size():
 		var b := v.sites[i]

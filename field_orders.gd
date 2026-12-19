@@ -35,6 +35,24 @@ var original_base := E.HOME
 var report_san := 0
 
 const ARCH_WOOD := 4
+# Timber is carried in from the village: one more load every 32 columns.
+func brace_cost() -> int:
+	return ARCH_WOOD*(1+floori(maxi(0,M.point(face).x)/32.0))
+
+# Stone and iron per cleared cell. Hard ground builds, broken ground holds ore.
+const HAUL := {
+	M.CellKind.SOFT: Vector2i(0,1), M.CellKind.COMPACT: Vector2i(1,1), M.CellKind.GRAVEL: Vector2i(2,1),
+	M.CellKind.ROCK: Vector2i(2,1), M.CellKind.BEDROCK: Vector2i(3,1),
+	M.CellKind.FRACTURED: Vector2i(1,3), M.CellKind.WEAK: Vector2i(1,2)
+}
+var haul := Vector2i.ZERO
+
+func haul_of(cleared: Dictionary) -> Vector2i:
+	var total := Vector2i.ZERO
+	for kind in cleared:
+		total += HAUL.get(kind,Vector2i.ZERO)*cleared[kind]
+	return total
+
 const ROOF_WAIT := 48
 enum Response { NONE, BRACE, PUSH, DROP, CLEAR, BACK }
 const RESPONSES := ["","架设支护","冒险推进","主动卸顶","清理碎石","撤离"]
@@ -86,7 +104,7 @@ func respond(choice: Response) -> void:
 		return
 	if choice != Response.BACK and (state == State.BLOCKED) != (choice == Response.CLEAR):
 		return
-	if choice == Response.BRACE and village.stock[1] < ARCH_WOOD:
+	if choice == Response.BRACE and village.stock[1] < brace_cost():
 		bulletin = "木材不足，可卸顶、改道或撤离。"
 		return
 	response = choice
@@ -130,16 +148,16 @@ func _resolve() -> void:
 		_resume()
 		return
 	var m := team.mountain
-	if choice == Response.BRACE and village.stock[1] < ARCH_WOOD:
+	if choice == Response.BRACE and village.stock[1] < brace_cost():
 		bulletin = "木材已另作他用，请改令。逾时将卸顶清障。"
 		delay = ROOF_WAIT
 		return
 	if choice == Response.BRACE:
-		village.stock[1] -= ARCH_WOOD
+		village.stock[1] -= brace_cost()
 		m.arches[face] = true
 		m.recalculate()
 		hazards += 8
-		bulletin = "架设木拱 · 耗 4 木、8 拍，沿同层再保护两格。"
+		bulletin = "架设木拱 · 耗 %d 木、8 拍，沿同层再保护两格。" % brace_cost()
 	elif choice == Response.PUSH and abs(hash(Vector2i(seed_id,face))) % 100 >= risk:
 		bulletin = "抢在落石前通过 · 这段顶板暂时稳住了。"
 	else:
@@ -355,15 +373,32 @@ func _return_order(why: String) -> void:
 	bulletin = "队长决定返村 · " + why
 	notes.append(bulletin)
 
+# SAN the captain keeps in hand before counting the walk home.
+func retreat_line() -> int:
+	return RESERVE[plan] + maxi(0,12-village.people[village.crew[0]].knowledge)
+
+# What the crew can still do on arrival at the front, in tiles of hard rock.
+# Below four tiles a trip is mostly walking, and resting first pays off.
+func outlook() -> Dictionary:
+	var road := team.nav.get_id_path(E.HOME,base)
+	var walk := 0.0
+	for n in range(1,road.size()):
+		walk += 0.5 if _on_road(road[n-1],road[n]) else 1.0
+	var line := retreat_line()+maxi(0,road.size()-1)*0.12
+	var spare: float = village.min_san()-line-walk*0.10
+	var rock: float = ceilf(float(M.WORK[M.CellKind.ROCK])/village.dig_rate(village.crew))*(0.10+dig_strain())
+	return {"line":ceili(line),"spare":maxi(0,floori(spare)),"cells":maxi(0,floori(spare/rock)),"tired":spare<rock*4 and village.min_san()<79.0}
+
+func dig_strain() -> float:
+	return [0.10,0.15,0.23][plan] + (0.07 if village.season()==3 else 0.0)
+
 func _captain() -> bool:
 	if not village:
 		return false
 	var home_path := team.nav.get_id_path(team.pos,E.HOME)
 	var last_dist := maxi(0,home_path.size()-1)
-	var leader: Dictionary = village.people[village.crew[0]]
-	var margin: int = RESERVE[plan] + maxi(0,12-leader.knowledge)
 	var return_san := last_dist*0.12 + hazards*0.5
-	if village.min_san() <= margin + return_san:
+	if village.min_san() <= retreat_line() + return_san:
 		_return_order("为全队保留返程所需的精神余量")
 		return true
 	if clock-supply_start+last_dist+hazards >= 340:
@@ -599,11 +634,18 @@ func send_direction(d: Vector2i) -> void:
 	order(dest)
 
 
+# An old echo may lie behind the front. Survey it from the road below it.
+func echo_target() -> Vector2i:
+	if state != State.READY or clue == E.NONE or (not in_range(clue) and not refocus(clue)):
+		return E.NONE
+	var p := clue + Vector2i.UP*4
+	while not in_range(p) and p.y<clue.y:
+		p.y += 1
+	return p
+
 func follow_echo() -> void:
-	if state == State.READY and clue != E.NONE:
-		var p := clue + Vector2i.UP*4
-		while not in_range(p) and p.y<clue.y:
-			p.y+=1
+	var p := echo_target()
+	if p != E.NONE:
 		order(p)
 		investigating = state == State.SENDING
 
@@ -746,7 +788,7 @@ func _advance(extra := false) -> void:
 		bulletin = "传讯 · 岩面坚实。继续凿进耗神，可点选侧方目标绕行。"
 	if kind:
 		if village:
-			village.strain([0.10,0.15,0.23][plan] + (0.07 if village.season()==3 else 0.0))
+			village.strain(dig_strain())
 		team.mountain.excavate(i, dig_power * (2 if bonus > 0 else 1))
 		bonus = maxi(0, bonus - 1)
 		if team.mountain.health[i]:
@@ -837,9 +879,9 @@ func _publish() -> void:
 		var team_names := PackedStringArray()
 		for id in village.crew:
 			team_names.append(village.people[id].name)
-		var stone := team.opened - start_work
+		haul = haul_of(materials)
 		lines.append("队长 %s · %s计划 · 最低 SAN %.0f → %.0f" % [team_names[0], PLANS[plan],start_san,village.min_san()])
-		village.settle(stone)
+		village.settle(haul.x,haul.y)
 		village.stock[3] += cargo.x
 		village.stock[1] += cargo.y
 		village.ore += cargo.z
@@ -847,7 +889,7 @@ func _publish() -> void:
 			lines.append("沿途另获 · 粮 %d，木 %d，山铁 %d。" % [cargo.x,cargo.y,cargo.z])
 		team_names.remove_at(0)
 		lines.append("同行  " + "、".join(team_names))
-		lines.append("领用 5 行粮，石料与山铁各 +%d。" % stone)
+		lines.append("领用 5 行粮，石料 +%d，山铁 +%d。" % [haul.x,haul.y])
 	lines.append("\n山途见闻")
 	if sightings.is_empty():
 		lines.append("沿途未见新的标本。")
