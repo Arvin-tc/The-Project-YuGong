@@ -48,6 +48,22 @@ var time_to_step := 0.0
 func _enter_tree() -> void:
 	theme = theme.duplicate()
 	theme.default_font = get_ui_font()
+	_pixel_skin()
+
+
+func _pixel_skin() -> void:
+	const UI := preload("res://pixel_ui.gd")
+	for type in ["Button","OptionButton"]:
+		theme.set_stylebox("normal",type,UI.plate(UI.TEAL,UI.TEAL_HI))
+		theme.set_stylebox("hover",type,UI.plate(UI.TEAL.lightened(0.13),UI.GOLD))
+		theme.set_stylebox("pressed",type,UI.plate(UI.TEAL_HI,UI.GOLD))
+		theme.set_color("font_color",type,Color("#d5e2d8"))
+	get_node("Toolbar/CollapseDemo").add_theme_stylebox_override("normal",UI.plate(UI.RED,Color("#d98a52")))
+	var flat := StyleBoxFlat.new()
+	flat.bg_color = UI.INK
+	$Background.add_theme_stylebox_override("panel",flat)
+	for path in ["Toolbar/Background","MountainArea/Frame","CellInspector/Frame","AssessmentPanel","TerrainPanel"]:
+		get_node(path).add_theme_stylebox_override("panel",UI.plate(UI.DEEP,UI.BRONZE))
 
 
 func _ready() -> void:

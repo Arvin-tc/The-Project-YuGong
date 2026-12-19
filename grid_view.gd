@@ -5,6 +5,7 @@ signal hover_changed
 signal cell_clicked(index: int, inspect: bool)
 
 const Mountain := preload("res://mountain.gd")
+const UI := preload("res://pixel_ui.gd")
 const TILE := 16
 const EARTH_DARK := Color("#182c34")
 const ALERT := Color("#ee785e")
@@ -192,7 +193,7 @@ func _draw() -> void:
 			continue
 		var p := Vector2(Mountain.point(i)) * TILE
 		var color := tile_color(i, kind)
-		draw_rect(Rect2(p, Vector2.ONE * (TILE - 1)), color)
+		draw_texture_rect(UI.block(), Rect2(p, Vector2.ONE * TILE), false, color.lightened(0.08))
 		if kind == Mountain.CellKind.RUBBLE:
 			draw_circle(p + Vector2(5, 9), 3, color.darkened(0.35))
 			draw_circle(p + Vector2(10, 5), 2, color.lightened(0.35))
@@ -278,7 +279,7 @@ func _draw_surface() -> void:
 
 func draw_grid() -> void:
 	var world_size := Vector2(Mountain.WIDTH, Mountain.HEIGHT) * TILE
-	draw_rect(Rect2(Vector2.ZERO, world_size), Color("#142630"))
+	draw_rect(Rect2(Vector2.ZERO, world_size), Color("#12282b"))
 	for y in range(0, Mountain.HEIGHT, 4):
 		for x in range(0, Mountain.WIDTH, 4):
 			var p := Vector2(x, y) * TILE
