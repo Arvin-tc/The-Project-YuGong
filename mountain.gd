@@ -58,6 +58,7 @@ var fault_count := 0
 var fault_throw := 0
 var weak_thickness := 0
 var demo_map := false
+
 # Opening survey only. Excavation does not rewrite the geological baseline.
 var surface_work := PackedInt32Array()
 var hard_outcrops := 0
@@ -69,6 +70,7 @@ var material := PackedInt32Array()
 const FAILURE_RATIO := 2.0
 const DAMAGE_LIMIT := 100.0
 const HARDNESS := [0, 1, 1, 2, 4, 5, 2, 3, 2, 1, 4, 2]
+
 # Multi-cell and surface operations use tool IDs, never material indices.
 const FRAME := 100
 const REINFORCE := 101
@@ -77,12 +79,15 @@ const COSTS := {
 	CellKind.BEAM: Vector3i(3, 0, 4), FRAME: Vector3i(7, 0, 10), REINFORCE: Vector3i(1, 2, 5)
 }
 var construction_cost := Vector3i.ZERO # wood, stone, labor
+# Walkable timber arches carry the roof without blocking the tunnel.
+var arches := {}
 var reinforced := PackedByteArray()
 var damage := PackedFloat32Array()
 var at_risk := -1
 var straining := 0
 var health := PackedInt32Array()
 var shock := PackedFloat32Array()
+
 # Maximum two-sided unsupported roof width, in tiles.
 const MAX_SPAN := [0, 1, 2, 1, 6, 10, 2, 2, 2, 0, 2, 4]
 var roof_span := PackedInt32Array()
@@ -112,30 +117,48 @@ var shock_strength := DEFAULT_SHOCK
 var last_edit := -1
 var last_radius := 0
 
+# Sandbox keeps its legacy coordinates. A level may provide a wider grid.
+var _columns := WIDTH
+var _cells := COUNT
+var _layout := PackedByteArray()
+var _buttress := PackedByteArray()
 
-func _init() -> void:
-	for i in COUNT:
+func _init(layout := PackedByteArray()) -> void:
+	if not layout.is_empty():
+		assert(layout.size()%HEIGHT==0)
+		_layout = layout
+		_cells = layout.size()
+		_columns = floori(float(_cells)/HEIGHT)
+		# Intact rock behind natural galleries carries part of the vertical load.
+		# New tunnels never gain this contact, and cutting the rib removes it.
+		_buttress.resize(_cells)
+		for i in range(_columns,_cells-_columns):
+			if layout[i] and not layout[i+_columns] and i%_columns>=27 and i%_columns<_columns-2:
+				for delta in [-2,-1,0,1,2]:
+					for rise in mini(4,floori(float(i)/_columns)):
+						_buttress[i+delta-rise*_columns] = 1
+	for i in _cells:
 		var links := PackedInt32Array()
 		for direction in STEPS:
-			var neighbor := index(point(i) + direction)
+			var neighbor := _grid_index(_grid_point(i) + direction)
 			if neighbor >= 0:
 				links.append(neighbor)
 		neighbors.append(links)
-	mass.resize(COUNT)
-	compacted.resize(COUNT)
-	material.resize(COUNT)
-	reinforced.resize(COUNT)
-	damage.resize(COUNT)
-	health.resize(COUNT)
-	shock.resize(COUNT)
-	roof_span.resize(COUNT)
-	span_ratio.resize(COUNT)
-	main_receiver.resize(COUNT)
-	distance.resize(COUNT)
-	cell_load.resize(COUNT)
-	cell_ratio.resize(COUNT)
-	bond_ratio.resize(COUNT)
-	cut_off.resize(COUNT)
+	mass.resize(_cells)
+	compacted.resize(_cells)
+	material.resize(_cells)
+	reinforced.resize(_cells)
+	damage.resize(_cells)
+	health.resize(_cells)
+	shock.resize(_cells)
+	roof_span.resize(_cells)
+	span_ratio.resize(_cells)
+	main_receiver.resize(_cells)
+	distance.resize(_cells)
+	cell_load.resize(_cells)
+	cell_ratio.resize(_cells)
+	bond_ratio.resize(_cells)
+	cut_off.resize(_cells)
 	reset()
 
 
@@ -153,8 +176,22 @@ static func is_anchor(i: int) -> bool:
 	return i >= COUNT - WIDTH and i < COUNT
 
 
+func _grid_index(p: Vector2i) -> int:
+	if p.x < 0 or p.y < 0 or p.x >= _columns or p.y >= HEIGHT:
+		return -1
+	return p.y * _columns + p.x
+
+
+func _grid_point(i: int) -> Vector2i:
+	return Vector2i(i % _columns, floori(float(i) / _columns))
+
+
+func _grid_is_anchor(i: int) -> bool:
+	return i >= _cells - _columns and i < _cells
+
+
 func reset() -> void:
-	surface_work.resize(WIDTH)
+	surface_work.resize(_columns)
 	surface_work.fill(0)
 	hard_outcrops = 0
 	longest_easy_run = 0
@@ -166,6 +203,7 @@ func reset() -> void:
 	destinations.clear()
 	material.fill(CellKind.AIR)
 	reinforced.fill(0)
+	arches.clear()
 	construction_cost = Vector3i.ZERO
 	damage.fill(0)
 	health.fill(0)
@@ -175,9 +213,12 @@ func reset() -> void:
 	excavated_count = 0
 	last_edit = -1
 	last_radius = 0
-	for x in WIDTH:
-		_set_cell(index(Vector2i(x, HEIGHT - 1)), CellKind.BEDROCK)
-	if not demo_map:
+	for x in _columns:
+		_set_cell(_grid_index(Vector2i(x, HEIGHT - 1)), CellKind.BEDROCK)
+	if not _layout.is_empty():
+		for i in _cells:
+			_set_cell(i,_layout[i])
+	elif not demo_map:
 		_generate_terrain()
 	else:
 		_generate_demo()
@@ -209,20 +250,20 @@ func _generate_demo() -> void:
 					kind = CellKind.GRAVEL
 				if y >= 27:
 					kind = CellKind.BEDROCK
-				_set_cell(index(Vector2i(x, y)), kind)
+				_set_cell(_grid_index(Vector2i(x, y)), kind)
 	for x in range(4, 23):
-		_set_cell(index(Vector2i(x, 29)), CellKind.AIR)
-		_set_cell(index(Vector2i(x, 28)), CellKind.AIR)
+		_set_cell(_grid_index(Vector2i(x, 29)), CellKind.AIR)
+		_set_cell(_grid_index(Vector2i(x, 28)), CellKind.AIR)
 	for x in [8, 12, 16, 19, 21]:
-		_set_cell(index(Vector2i(x, 29)), CellKind.SUPPORT)
-		_set_cell(index(Vector2i(x, 28)), CellKind.SUPPORT)
+		_set_cell(_grid_index(Vector2i(x, 29)), CellKind.SUPPORT)
+		_set_cell(_grid_index(Vector2i(x, 28)), CellKind.SUPPORT)
 	# The right-hand test platform has just one path to the foundation.
 	for x in range(50, 57):
-		_set_cell(index(Vector2i(x, 25)), CellKind.ROCK)
+		_set_cell(_grid_index(Vector2i(x, 25)), CellKind.ROCK)
 	for x in range(51, 56):
-		_set_cell(index(Vector2i(x, 24)), CellKind.ROCK)
+		_set_cell(_grid_index(Vector2i(x, 24)), CellKind.ROCK)
 	for y in range(26, 31):
-		_set_cell(index(Vector2i(53, y)), CellKind.SUPPORT)
+		_set_cell(_grid_index(Vector2i(53, y)), CellKind.SUPPORT)
 
 
 func resolved_seed(channel: String, override_seed: int) -> int:
@@ -239,7 +280,7 @@ func _ridge(rng: RandomNumberGenerator, peak: int) -> Array[Vector2]:
 			var left := rng.randi_range(15, 23)
 			var right := rng.randi_range(40, 48)
 			var secondary := rng.randf_range(0.76, 0.94)
-			var left_taller := peak < WIDTH / 2
+			var left_taller := peak < _columns / 2
 			ridge.append(Vector2(left, 1.0 if left_taller else secondary))
 			ridge.append(Vector2(rng.randi_range(29, 34), rng.randf_range(0.32, 0.48)))
 			ridge.append(Vector2(right, secondary if left_taller else 1.0))
@@ -249,10 +290,10 @@ func _ridge(rng: RandomNumberGenerator, peak: int) -> Array[Vector2]:
 			ridge.append(Vector2(peak + radius, 1))
 		Shape.ASYMMETRIC:
 			var offset := rng.randi_range(9, 14)
-			ridge.append(Vector2(2 + offset if peak < WIDTH / 2 else WIDTH - 3 - offset, 1))
+			ridge.append(Vector2(2 + offset if peak < _columns / 2 else _columns - 3 - offset, 1))
 		Shape.SINGLE:
 			ridge.append(Vector2(peak, 1))
-	ridge.append(Vector2(WIDTH - 3, 0))
+	ridge.append(Vector2(_columns - 3, 0))
 	return ridge
 
 
@@ -262,7 +303,7 @@ func _faults(layer_seed: int) -> Array[Vector2]:
 	rng.seed = layer_seed
 	var faults: Array[Vector2] = []
 	for i in fault_count:
-		var center := (WIDTH - 1) * 0.5 + (i - (fault_count - 1) * 0.5) * 12
+		var center := (_columns - 1) * 0.5 + (i - (fault_count - 1) * 0.5) * 12
 		var drift := rng.randf_range(0.25, 0.5)
 		if rng.randf() < 0.5:
 			drift = -drift
@@ -328,8 +369,8 @@ func _generate_terrain() -> void:
 	var slope := tan(deg_to_rad(float(dip_angle)))
 	var phase := TAU * (geology.seed % 997) / 997.0
 	var profile := PackedInt32Array()
-	profile.resize(WIDTH)
-	for x in range(2, WIDTH - 2):
+	profile.resize(_columns)
+	for x in range(2, _columns - 2):
 		if x > ridge[segment + 1].x:
 			segment += 1
 		var left := ridge[segment]
@@ -345,7 +386,7 @@ func _generate_terrain() -> void:
 
 	var run := 0
 	# Read neighboring columns only after the entire silhouette exists.
-	for x in range(2, WIDTH - 2):
+	for x in range(2, _columns - 2):
 		var h := profile[x]
 		if h == 0:
 			run = 0
@@ -370,7 +411,7 @@ func _generate_terrain() -> void:
 			soil = 0
 		soil = clampi(soil, 0, 6)
 		var seam := _seam_depth(x, geology.seed)
-		var dip := (x - (WIDTH - 1) * 0.5) * slope
+		var dip := (x - (_columns - 1) * 0.5) * slope
 		var fold := fold_amplitude * sin(TAU * x / 32.0 + phase)
 		var gravel_top := gravel_level + roundi(dip + fold + 4.0 * geology.get_noise_1d(x))
 		for y in range(surface, HEIGHT - 1):
@@ -397,7 +438,7 @@ func _generate_terrain() -> void:
 				else:
 					hard_outcrops += 1
 					run = 0
-			_set_cell(index(Vector2i(x, y)), kind)
+			_set_cell(_grid_index(Vector2i(x, y)), kind)
 
 
 func _set_cell(i: int, kind: int) -> void:
@@ -411,11 +452,14 @@ func _set_cell(i: int, kind: int) -> void:
 
 
 func excavate(i: int, effort: int) -> bool:
-	if i < 0 or i >= COUNT or is_anchor(i) or material[i] == CellKind.AIR or effort <= 0:
+	if i < 0 or i >= _cells or _grid_is_anchor(i) or material[i] == CellKind.AIR or effort <= 0:
 		return false
 	last_edit = i
 	last_radius = 0
 	health[i] = maxi(health[i] - effort, 0)
+	if health[i] > 0 and not _layout.is_empty():
+		# Partial cuts leave support and mass unchanged in the expedition.
+		return true
 	if health[i] == 0:
 		cleared_mass += mass[i]
 		last_radius = influence_radius(i)
@@ -431,7 +475,7 @@ static func is_post(kind: int) -> bool:
 
 
 func _foundation(i: int) -> bool:
-	if is_anchor(i):
+	if _grid_is_anchor(i):
 		return true
 	return distance[i] >= 0 and utilization(i) <= 1.0 and material[i] not in [
 		CellKind.AIR, CellKind.RUBBLE, CellKind.SOFT, CellKind.BEAM
@@ -440,16 +484,16 @@ func _foundation(i: int) -> bool:
 
 func footprint(i: int, tool: int) -> PackedInt32Array:
 	if tool == CellKind.BEAM or tool == FRAME:
-		if i % WIDTH == 0 or i % WIDTH == WIDTH - 1 or i >= COUNT - WIDTH:
+		if i % _columns == 0 or i % _columns == _columns - 1 or i >= _cells - _columns:
 			return PackedInt32Array()
 		if tool == FRAME:
-			return PackedInt32Array([i - 1, i, i + 1, i + WIDTH - 1, i + WIDTH + 1])
+			return PackedInt32Array([i - 1, i, i + 1, i + _columns - 1, i + _columns + 1])
 		return PackedInt32Array([i - 1, i, i + 1])
 	return PackedInt32Array([i])
 
 
 func construction_error(i: int, tool: int) -> String:
-	if i < 0 or i >= COUNT or is_anchor(i):
+	if i < 0 or i >= _cells or _grid_is_anchor(i):
 		return "不能在地基或地图外施工"
 	if tool == REINFORCE:
 		if material[i] not in [CellKind.ROCK, CellKind.BEDROCK, CellKind.WEAK, CellKind.FRACTURED]:
@@ -465,13 +509,13 @@ func construction_error(i: int, tool: int) -> String:
 	for j in cells:
 		if material[j] != CellKind.AIR:
 			return "施工范围内有障碍"
-	if is_post(tool) and not _foundation(i + WIDTH):
+	if is_post(tool) and not _foundation(i + _columns):
 		return "柱底需要稳定岩土或支柱，不能立在浮石或松土上"
 	if tool == FRAME:
-		if not _foundation(i + 2 * WIDTH - 1) or not _foundation(i + 2 * WIDTH + 1):
+		if not _foundation(i + 2 * _columns - 1) or not _foundation(i + 2 * _columns + 1):
 			return "支撑架两脚下方都需要稳定基础"
 	if tool == CellKind.BEAM:
-		if not _foundation(i + WIDTH) and not (_foundation(i + WIDTH - 1) and _foundation(i + WIDTH + 1)):
+		if not _foundation(i + _columns) and not (_foundation(i + _columns - 1) and _foundation(i + _columns + 1)):
 			return "横梁下方需有中柱，或两端都有支承"
 	return ""
 
@@ -509,19 +553,19 @@ func preview_into(copy: RefCounted, i: int, tool: int) -> void:
 
 
 func _disturb(center: int, radius: int) -> void:
-	var p := point(center)
+	var p := _grid_point(center)
 	for y in range(maxi(0, p.y - radius), mini(HEIGHT, p.y + radius + 1)):
-		for x in range(maxi(0, p.x - radius), mini(WIDTH, p.x + radius + 1)):
+		for x in range(maxi(0, p.x - radius), mini(_columns, p.x + radius + 1)):
 			var steps_away := absi(x - p.x) + absi(y - p.y)
-			var neighbor := index(Vector2i(x, y))
+			var neighbor := _grid_index(Vector2i(x, y))
 			if steps_away > 0 and steps_away <= radius and material[neighbor] != CellKind.AIR:
-				if not is_anchor(neighbor):
+				if not _grid_is_anchor(neighbor):
 					var falloff := float(radius + 1 - steps_away) / radius
 					shock[neighbor] = maxf(shock[neighbor], shock_strength * falloff)
 
 
 func influence_radius(i: int) -> int:
-	if i < 0 or i >= COUNT or is_anchor(i) or material[i] == CellKind.AIR:
+	if i < 0 or i >= _cells or _grid_is_anchor(i) or material[i] == CellKind.AIR:
 		return 0
 	# A heavily loaded shared path still matters when alternate paths exist.
 	var carried := maxf(0.0, cell_load[i] - mass[i])
@@ -536,7 +580,7 @@ func integrity(i: int) -> float:
 
 
 func damage_step(i: int) -> float:
-	if is_anchor(i) or material[i] == CellKind.AIR or material[i] == CellKind.RUBBLE:
+	if _grid_is_anchor(i) or material[i] == CellKind.AIR or material[i] == CellKind.RUBBLE:
 		return 0.0
 	var ratio := utilization(i)
 	if distance[i] < 0 or ratio >= FAILURE_RATIO:
@@ -556,8 +600,8 @@ func bearing(i: int) -> float:
 	var strength := CAPACITY[material[i]]
 	# Buried gravel resists compression when both sides confine it. Opening
 	# a face releases that bonus immediately. Cohesion is unchanged.
-	if material[i] == CellKind.GRAVEL and i % WIDTH > 0 and i % WIDTH < WIDTH - 1:
-		if material[i - 1] != CellKind.AIR and material[i + 1] != CellKind.AIR and material[i + WIDTH] != CellKind.AIR:
+	if material[i] == CellKind.GRAVEL and i % _columns > 0 and i % _columns < _columns - 1:
+		if material[i - 1] != CellKind.AIR and material[i + 1] != CellKind.AIR and material[i + _columns] != CellKind.AIR:
 			strength *= 1.35
 	if compacted[i]:
 		# Confined debris carries compression without failing a second time.
@@ -573,24 +617,28 @@ func utilization(i: int) -> float:
 	return maxf(span_ratio[i], maxf(cell_ratio[i], bond_ratio[i]))
 
 
+func _free_span(i: int) -> bool:
+	return distance[i] >= 0 and material[i] != CellKind.RUBBLE and material[i + _columns] == CellKind.AIR and not arches.has(i + _columns)
+
+
 func _measure_roofs() -> void:
 	roof_span.fill(0)
 	span_ratio.fill(0)
 	for y in HEIGHT - 1:
-		var end := (y + 1) * WIDTH
-		var i := end - WIDTH
+		var end := (y + 1) * _columns
+		var i := end - _columns
 		while i < end:
-			if distance[i] < 0 or material[i] == CellKind.RUBBLE or material[i + WIDTH] != CellKind.AIR:
+			if not _free_span(i):
 				i += 1
 				continue
 			var start := i
-			while i < end and distance[i] >= 0 and material[i] != CellKind.RUBBLE and material[i + WIDTH] == CellKind.AIR:
+			while i < end and _free_span(i):
 				i += 1
-			var left := start % WIDTH != 0 and distance[start - 1] >= 0 and distance[start - 1 + WIDTH] >= 0
-			var right := i < end and distance[i] >= 0 and distance[i + WIDTH] >= 0
+			var left := start % _columns != 0 and distance[start - 1] >= 0 and (distance[start - 1 + _columns] >= 0 or arches.has(start - 1 + _columns))
+			var right := i < end and distance[i] >= 0 and (distance[i + _columns] >= 0 or arches.has(i + _columns))
 			# Stress peaks at midspan or at the free end of a cantilever.
 			for j in range(start, i):
-				var reach := mini(j - start + 1 if left else WIDTH, i - j if right else WIDTH)
+				var reach := mini(j - start + 1 if left else _columns, i - j if right else _columns)
 				roof_span[j] = i - start
 				var effective := mini(2 * reach, i - start) if left and right else 2 * mini(reach, i - start)
 				span_ratio[j] = float(effective) / (MAX_SPAN[material[j]] + 2 * reinforced[j])
@@ -602,7 +650,7 @@ func recalculate() -> void:
 	cell_ratio.fill(0.0)
 	bond_ratio.fill(0.0)
 	var order := PackedInt32Array()
-	for i in range(COUNT - WIDTH, COUNT):
+	for i in range(_cells - _columns, _cells):
 		distance[i] = 0
 		order.append(i)
 	var head := 0
@@ -610,12 +658,12 @@ func recalculate() -> void:
 		var current := order[head]
 		head += 1
 		for neighbor in neighbors[current]:
-			if is_post(material[neighbor]) and neighbor != current - WIDTH:
+			if is_post(material[neighbor]) and neighbor != current - _columns:
 				continue
-			if material[neighbor] == CellKind.BEAM and neighbor != current - WIDTH:
+			if material[neighbor] == CellKind.BEAM and neighbor != current - _columns:
 				if material[current] != CellKind.BEAM or absi(current - neighbor) != 1:
 					continue
-			if _vertical_contact(current, neighbor) and neighbor != current - WIDTH:
+			if _vertical_contact(current, neighbor) and neighbor != current - _columns:
 				continue
 			if material[neighbor] != CellKind.AIR and distance[neighbor] < 0:
 				distance[neighbor] = distance[current] + 1
@@ -624,14 +672,14 @@ func recalculate() -> void:
 	_measure_roofs()
 	_distribute_load(order)
 
-	connected_count = order.size() - WIDTH
+	connected_count = order.size() - _columns
 	# Replace the snapshot so later edits never mutate the opening assessment.
 	at_risk = -1
 	straining = 0
 	var soonest := 2147483647
 	current_mass = 0.0
 	assessment = Assessment.new()
-	for i in range(COUNT - WIDTH):
+	for i in range(_cells - _columns):
 		var kind := material[i]
 		if kind == CellKind.AIR:
 			continue
@@ -676,7 +724,7 @@ func _balance_row(order: PackedInt32Array, lo: int, hi: int, caps: PackedFloat32
 				continue
 			for side: int in [-1, 1]:
 				var j := i + (side if pass_id == 0 else -side)
-				if j < 0 or absi(j % WIDTH - i % WIDTH) != 1 or distance[j] != distance[i] or _vertical_contact(i, j):
+				if j < 0 or absi(j % _columns - i % _columns) != 1 or distance[j] != distance[i] or _vertical_contact(i, j):
 					continue
 				if is_post(material[i]) or is_post(material[j]):
 					continue
@@ -692,7 +740,7 @@ func _balance_row(order: PackedInt32Array, lo: int, hi: int, caps: PackedFloat32
 func _distribute_load(order: PackedInt32Array) -> void:
 	main_receiver.fill(-1)
 	var capacities := PackedFloat32Array()
-	capacities.resize(COUNT)
+	capacities.resize(_cells)
 	for i in order:
 		capacities[i] = bearing(i)
 	var receivers := PackedInt32Array()
@@ -706,37 +754,41 @@ func _distribute_load(order: PackedInt32Array) -> void:
 			lo = cursor
 			while lo > 0 and distance[order[lo - 1]] == distance[order[cursor]]:
 				lo -= 1
-			if lo >= WIDTH:
+			if lo >= _columns:
 				_balance_row(order, lo, cursor, capacities)
 		var i := order[cursor]
 		cell_load[i] += mass[i]
+		if not _layout.is_empty() and _buttress[i] and material[i]==_layout[i]:
+			var rear := cell_load[i]*0.92*minf(1.0,integrity(i))
+			cell_load[_cells-_columns+i%_columns] += rear
+			cell_load[i] -= rear
 		cell_ratio[i] = cell_load[i] / capacities[i]
-		if is_anchor(i):
+		if _grid_is_anchor(i):
 			continue
 		receivers.clear()
 		strengths.clear()
 		weights.clear()
 		var total := 0.0
-		for offset: int in [WIDTH, WIDTH - 1, WIDTH + 1, -1, 1, -WIDTH]:
+		for offset: int in [_columns, _columns - 1, _columns + 1, -1, 1, -_columns]:
 			var j := i + offset
-			if j < 0 or absi(j % WIDTH - i % WIDTH) > 1 or distance[j] < 0 or distance[j] >= distance[i]:
+			if j < 0 or absi(j % _columns - i % _columns) > 1 or distance[j] < 0 or distance[j] >= distance[i]:
 				continue
-			if is_post(material[i]) and offset != WIDTH:
+			if is_post(material[i]) and offset != _columns:
 				continue
-			if material[i] == CellKind.BEAM and offset != WIDTH and (absi(offset) != 1 or material[j] != CellKind.BEAM):
+			if material[i] == CellKind.BEAM and offset != _columns and (absi(offset) != 1 or material[j] != CellKind.BEAM):
 				continue
-			if _vertical_contact(i, j) and offset != WIDTH:
+			if _vertical_contact(i, j) and offset != _columns:
 				continue
 			var strength := minf(capacities[i], capacities[j])
 			var factor := 1.0
-			if offset > 1 and offset != WIDTH:
-				var side := j - WIDTH
+			if offset > 1 and offset != _columns:
+				var side := j - _columns
 				if distance[side] < 0 or material[side] == CellKind.RUBBLE:
 					continue
 				factor = 0.48
 			elif offset <= 1:
 				strength = minf(BOND[material[i]] * integrity(i), BOND[material[j]] * integrity(j)) * capacity_scale
-				factor = 0.35 if offset == -WIDTH else 0.60
+				factor = 0.35 if offset == -_columns else 0.60
 			var weight := strength * factor
 			receivers.append(j)
 			strengths.append(strength)
@@ -760,11 +812,11 @@ func _measure_cut_off() -> void:
 	var low := PackedInt32Array()
 	var subtree := PackedInt32Array()
 	var next_edge := PackedInt32Array()
-	visit.resize(COUNT)
-	low.resize(COUNT)
-	subtree.resize(COUNT)
-	next_edge.resize(COUNT)
-	var stack := PackedInt32Array([COUNT - WIDTH])
+	visit.resize(_cells)
+	low.resize(_cells)
+	subtree.resize(_cells)
+	next_edge.resize(_cells)
+	var stack := PackedInt32Array([_cells - _columns])
 	var serial := 1
 	visit[stack[0]] = serial
 	low[stack[0]] = serial
@@ -775,7 +827,7 @@ func _measure_cut_off() -> void:
 		if edge < neighbors[i].size():
 			var neighbor := neighbors[i][edge]
 			next_edge[i] += 1
-			if _vertical_contact(i, neighbor) and absi(i - neighbor) != WIDTH:
+			if _vertical_contact(i, neighbor) and absi(i - neighbor) != _columns:
 				continue
 			if material[neighbor] == CellKind.AIR:
 				continue
@@ -801,17 +853,36 @@ func _measure_cut_off() -> void:
 
 
 func _landing(i: int) -> int:
-	var below := i + WIDTH
+	var below := i + _columns
 	if material[below] == CellKind.AIR:
 		return below
 	# A diagonal move needs an open side, so rubble cannot cross a wall.
 	var first := 1 if (i + tick) % 2 == 0 else -1
 	for side: int in [first, -first]:
-		if i % WIDTH + side < 0 or i % WIDTH + side >= WIDTH:
+		if i % _columns + side < 0 or i % _columns + side >= _columns:
 			continue
 		if material[i + side] == CellKind.AIR and material[below + side] == CellKind.AIR:
 			return below + side
 	return i
+
+
+# The expedition advances only the exposed parcel at the working face.
+# Stop after the first impact; other seams are evaluated on subsequent cuts.
+func fall_at_face(face: int) -> bool:
+	if face < _columns or face >= _cells or material[face] != CellKind.AIR or arches.has(face):
+		return false
+	var roof := face - _columns
+	if material[roof] in [CellKind.AIR, CellKind.RUBBLE] or reinforced[roof]:
+		return false
+	var parcel := mass[roof]
+	_set_cell(roof,CellKind.AIR)
+	_set_cell(face,CellKind.RUBBLE)
+	mass[face] = parcel
+	compacted[face] = 1
+	collapsed_count += 1
+	recalculate()
+	assert(current_mass + cleared_mass == initial_mass + added_mass)
+	return true
 
 
 func advance() -> PackedInt32Array:
@@ -819,7 +890,7 @@ func advance() -> PackedInt32Array:
 	destinations = PackedInt32Array()
 	# Read failure thresholds from the previous assessment. Bottom-up movement
 	# reserves each destination immediately and moves each parcel at most once.
-	for i in range(COUNT - WIDTH - 1, -1, -1):
+	for i in range(_cells - _columns - 1, -1, -1):
 		if material[i] == CellKind.AIR:
 			continue
 		if material[i] != CellKind.RUBBLE:
@@ -840,7 +911,7 @@ func advance() -> PackedInt32Array:
 		_set_cell(i, CellKind.AIR)
 		origins.append(i)
 		destinations.append(target)
-	for i in COUNT:
+	for i in _cells:
 		shock[i] *= 0.62
 		if shock[i] < 0.006:
 			shock[i] = 0.0

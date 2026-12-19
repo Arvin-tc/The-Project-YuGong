@@ -27,7 +27,7 @@ func _ready() -> void:
 	_button("召回 R", 654, 86, _recall)
 	pause_button = _button("暂停 Space", 748, 112, _pause)
 	speed_button = _button("1×", 868, 56, _speed)
-	new_button = _button("换山", 932, 98, _new_map)
+	new_button = _button("回到村口", 932, 98, _recall)
 	_button("重开本图", 1038, 103, _restart)
 	_button("物理沙盒", 1149, 104, _sandbox)
 	_button("停步", 1261, 59, _halt)
@@ -103,19 +103,7 @@ func _speed() -> void:
 
 
 func _new_map() -> void:
-	if not confirm_new:
-		confirm_new = true
-		new_button.text = "确认换山"
-		get_tree().create_timer(3.0).timeout.connect(_cancel_new)
-	else:
-		_cancel_new()
-		_load_map(world.mountain.terrain_seed + 1)
-
-
-func _cancel_new() -> void:
-	confirm_new = false
-	new_button.text = "换山"
-
+	_restart()
 
 func _restart() -> void:
 	_load_map(world.mountain.terrain_seed)
@@ -158,6 +146,10 @@ func _unhandled_key_input(event: InputEvent) -> void:
 func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouse:
 		var p := Vector2i(((event.position - ORIGIN) / TILE).floor())
+		if p.x<0 or p.x>=64:
+			hover = -1
+			return
+		p.x += _scroll()
 		hover = M.index(p)
 		if event is InputEventMouseButton and event.pressed and hover >= 0:
 			if event.button_index == MOUSE_BUTTON_LEFT:
@@ -171,8 +163,11 @@ func _label(x: float, y: float, text: String, size := 16, color := PALE) -> void
 	draw_string(font, Vector2(x, y), text, HORIZONTAL_ALIGNMENT_LEFT, -1, size, color)
 
 
+func _scroll() -> int:
+	return clampi(world.pos.x-32,0,M.WIDTH-64)
+
 func _at(p: Vector2i) -> Vector2:
-	return ORIGIN + Vector2(p) * TILE
+	return ORIGIN + Vector2(p-Vector2i(_scroll(),0)) * TILE
 
 
 func _draw() -> void:
@@ -180,7 +175,7 @@ func _draw() -> void:
 		return
 	draw_rect(Rect2(0, 0, 1360, 800), INK)
 	_label(40, 41, "愚公移山", 26, GOLD)
-	_label(41, 66, "山行录   /   M1    ·    山种 %03d" % world.mountain.terrain_seed, 14, DIM)
+	_label(41, 66, "山行录    /    双岫关 · 练习场", 14, DIM)
 	_label(275, 39, "一队   %d 人   ·   " % E.MEMBERS.size() + ("已暂停" if paused else world.phase), 19)
 	_label(275, 65, "开挖 %d 格     洞穴 %d     返村 %d 次" % [world.opened, world.found.size(), world.trips], 15, JADE)
 	draw_rect(Rect2(ORIGIN, Vector2(1280, 640)), Color("#20343e"))
@@ -188,6 +183,7 @@ func _draw() -> void:
 	for i in M.COUNT:
 		var p := M.point(i)
 		var at := _at(p)
+		if at.x<40 or at.x>=1320: continue
 		if M.is_anchor(i):
 			draw_rect(Rect2(at, Vector2(20,20)), Color("#39474b"))
 			continue
@@ -217,8 +213,8 @@ func _draw() -> void:
 	for p in world.path:
 		draw_circle(_at(p) + Vector2(10,10), 3, GOLD)
 	draw_rect(Rect2(_at(E.GOAL.position), Vector2(E.GOAL.size)*TILE), JADE, false, 2)
-	_label(53, 560, "村口", 16, GOLD)
-	_label(1259, 560, "东麓", 16, JADE)
+	if _scroll()==0: _label(53, 560, "村口", 16, GOLD)
+	if _scroll()>=61: _label(1259, 560, "东麓", 16, JADE)
 	draw_rect(Rect2(_at(E.HOME), Vector2(20,20)), GOLD, false, 2)
 	if world.face != E.NONE:
 		draw_rect(Rect2(_at(world.face), Vector2(20,20)), GOLD, false, 2)

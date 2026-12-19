@@ -1,12 +1,12 @@
 extends RefCounted
 
-const M = preload("res://mountain.gd")
+const M = preload("res://pass_map.gd")
 const K = M.CellKind
 const HOME := Vector2i(2, 26)
-const GOAL := Rect2i(60, 24, 3, 5)
+const GOAL := M.GOAL
 const MEMBERS := ["阿山", "石青", "木生", "小满", "长川"]
 const NONE := Vector2i(-1, -1)
-var mountain := M.new()
+var mountain := M.Model.new(M.terrain())
 var nav := AStarGrid2D.new()
 var known := PackedByteArray()
 var visible := PackedByteArray()
@@ -19,6 +19,8 @@ var face := NONE
 var heading := Vector2i.ZERO
 var returning := false
 var connected := false
+# A rope ledge passes behind one intact cell. It only belongs to this trip.
+var ledge := -1
 var message := ""
 var phase := ""
 var elapsed := 0
@@ -29,19 +31,28 @@ var trips := 0
 var echoes := {}
 
 
-func _init(seed_value := 1) -> void:
-	mountain.terrain_seed = seed_value
-	mountain.mountain_shape = (seed_value - 1) % 4
-	mountain.weak_thickness = 2
-	mountain.fault_count = 1
-	mountain.reset()
+func _init(_seed_value := 1) -> void:
 	known.resize(M.COUNT)
 	visible.resize(M.COUNT)
 	interior.resize(M.COUNT)
 	cave.resize(M.COUNT)
 	for i in M.COUNT:
-		interior[i] = int(mountain.material[i] != K.AIR)
-	_generate_caves(seed_value)
+		var p := M.point(i)
+		interior[i] = int(M.ROWS[p.y][p.x] != "0")
+	# Number each connected chamber once; only outdoor cells start revealed.
+	var chamber := 0
+	for i in M.COUNT:
+		if not interior[i] or mountain.material[i] or cave[i]:
+			continue
+		chamber += 1
+		var pending := [i]
+		cave[i] = chamber
+		while not pending.is_empty():
+			var here: int = pending.pop_back()
+			for j in mountain.neighbors[here]:
+				if interior[j] and not mountain.material[j] and not cave[j]:
+					cave[j] = chamber
+					pending.append(j)
 	nav.region = Rect2i(0, 0, M.WIDTH, M.HEIGHT)
 	nav.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_NEVER
 	nav.update()
@@ -56,40 +67,12 @@ func _init(seed_value := 1) -> void:
 	message = "按 D 向东开挖，或点击亮起的岩壁指定任务。"
 
 
-func _generate_caves(seed_value: int) -> void:
-	var rng := RandomNumberGenerator.new()
-	rng.seed = ("chambers/%d" % seed_value).hash()
-	for n in 4:
-		var x := 15 + 10 * n + rng.randi_range(-2, 2)
-		var y := 26 if n % 2 == 0 else rng.randi_range(21, 24)
-		var width := rng.randi_range(3, 5)
-		# Keep a solid shell around the chamber, including on steep flanks.
-		while y <= 28:
-			var safe := true
-			for xx in range(x - 1, x + width + 1):
-				if not interior[M.index(Vector2i(xx, y - 2))]:
-					safe = false
-			if safe:
-				break
-			y += 1
-		if y > 28:
-			continue
-		for dx in width:
-			for dy in (1 if dx == 0 or dx == width - 1 else 2):
-				var i := M.index(Vector2i(x + dx, y - dy))
-				cave[i] = n + 1
-				mountain._set_cell(i, K.AIR)
-	mountain.recalculate()
-	mountain.initial_mass = mountain.current_mass
-	mountain.initial_assessment = mountain.assessment
-
-
 func _allowed(p: Vector2i) -> bool:
 	var i := M.index(p)
 	if i < 0 or M.is_anchor(i):
 		return false
 	# Rope travel inside the mountain. No climbing across the sky.
-	return interior[i] != 0 or (p.y >= 24 and p.y <= 28 and (p.x <= 12 or p.x >= 51 or p.y == HOME.y))
+	return interior[i] != 0 or (p.y >= 24 and p.y <= 28 and (p.x <= 12 or p.x >= 120 or p.y == HOME.y))
 
 
 func _reveal(i: int) -> void:
@@ -110,7 +93,7 @@ func _look() -> bool:
 			_reveal(i)
 			if cave[i]:
 				found[cave[i]] = true
-			if depth == 4 or mountain.material[i] != K.AIR:
+			if depth == 4 or (mountain.material[i] != K.AIR and i != ledge):
 				continue
 			for j in mountain.neighbors[i]:
 				if visible[j] or not _allowed(M.point(j)):
@@ -129,11 +112,16 @@ func _look() -> bool:
 					message = "上方有空响。按 W 向上探查，或按 D 继续东进。"
 			break
 	if not connected:
+		if ledge >= 0:
+			nav.set_point_solid(M.point(ledge),true)
 		for x in range(GOAL.position.x, GOAL.end.x):
 			for y in range(GOAL.position.y, GOAL.end.y):
 				if not nav.get_id_path(HOME, Vector2i(x,y)).is_empty():
 					connected = true
-					return true
+		if ledge >= 0:
+			nav.set_point_solid(M.point(ledge),false)
+		if connected:
+			return true
 	return found.size() > start
 
 
@@ -202,7 +190,7 @@ func step() -> void:
 		stop()
 		message = "抵达可探索边界，请调整方向。"
 		return
-	if mountain.material[i] != K.AIR:
+	if i != ledge and mountain.material[i] != K.AIR:
 		mountain.excavate(i, 6)
 		phase = "凿岩施工"
 		message = "%s · 剩余工作量 %d" % [M.MATERIAL_NAMES[mountain.material[i]], mountain.health[i]]

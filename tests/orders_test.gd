@@ -16,11 +16,7 @@ func _run():
 	var scene = load("res://command.tscn").instantiate()
 	root.add_child(scene)
 	var m: F = scene.game
-	assert(m.outline.is_empty() and m.journals.is_empty())
-	scene._survey()
-	scene._skip()
-	for frame in 4:
-		scene._process(0.1)
+	assert(m.journals.is_empty())
 	assert(m.state == S.READY and not scene.skipping and m.outline.size()==24)
 	var blank := m.records.duplicate()
 	var sketch := m.outline.duplicate()
@@ -61,7 +57,7 @@ func _run():
 	scene._turn(-1)
 	assert(scene.page.text==m.journals[0])
 	scene._close()
-	for trip in 14:
+	for trip in 25:
 		if m.victory:
 			break
 		m.send_direction(Vector2i.RIGHT)

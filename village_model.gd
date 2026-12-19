@@ -16,7 +16,7 @@ var crew := [0,1,2,3,4]
 var away := false
 var road := AStarGrid2D.new()
 var time := 0.0
-var last_report := "入冬稻田停产，先派队挖山铁升级稻田。"
+var last_report := "开春了，派队挖山铁升级稻田，为冬季备粮。"
 var journeys := 0
 
 const DAY := 40.0
@@ -26,6 +26,7 @@ const HARVEST := [1.0,1.25,1.75,0.0]
 const LAND_COST := 3
 var land := {}
 var ore := 0
+var specimens := {}
 var appetite := 0.0
 var harvest := 0.0
 var missed := 0

@@ -57,10 +57,9 @@ func _run():
 	c._process(0.25)
 	assert(is_equal_approx(v.time,0.75))
 	c._pause()
-	c._survey()
 	c._skip()
 	c._process(0.25)
-	assert(is_equal_approx(v.time,3.75) and c.game.state==F.State.READY)
+	assert(is_equal_approx(v.time,1.25) and c.game.state==F.State.READY)
 	c._send(Vector2i.RIGHT)
 	s._go()
 	for frame in 10:

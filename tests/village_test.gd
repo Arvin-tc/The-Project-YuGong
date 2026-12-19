@@ -74,7 +74,7 @@ func _run():
 	for t in 500:v.tick(0.05)
 	assert(v.stock[0]>before[0] and v.people[0].location==at)
 	var stone=v.stock[2]
-	for i in 500:f.tick()
+	for i in 900:f.tick()
 	assert(f.state==F.State.READY)
 	assert(not v.away and v.people[0].job==9 and f.team.opened>0)
 	assert(v.stock[2]==stone+f.team.opened)
