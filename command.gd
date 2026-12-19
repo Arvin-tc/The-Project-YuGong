@@ -3,12 +3,16 @@ extends Control
 const F = preload("res://field_orders.gd")
 const M = F.M
 const E = F.E
+const UI = preload("res://pixel_ui.gd")
+const FX = preload("res://crew_fx.gd")
 const S = F.State
 const JADE := Color("#86d8c2")
 const GOLD := Color("#ffd08c")
 const TEXT := Color("#e5ede3")
 const MUTED := Color("#a0b6b9")
-const BASE := Color("#201e19")
+const RIDGE := Color("#cfe9df")
+const GLOW := Color("#5cf0c0")
+const BASE := Color("#231a16")
 const MAP := Vector2(72, 105)
 const TILE := 19
 signal back_to_village
@@ -53,24 +57,24 @@ func _focus(col: int) -> void:
 	queue_redraw()
 
 func _strip() -> void:
-	draw_rect(STRIP,Color("#181e1b"))
+	draw_rect(STRIP.grow(2),UI.BRONZE_LO)
+	draw_rect(STRIP,Color("#0f1c1d"))
 	var dx := STRIP.size.x/M.WIDTH
 	for x in M.WIDTH:
 		var y := 0
 		while y < 31 and M.ROWS[y][x]=="0":
 			y+=1
 		var h := (32-y)*0.91
-		var color := Color("#635b49")
+		var color := Color("#4d5f5b")
 		if x<=game.base.x:
-			color = Color("#689a80")
+			color = Color("#5fa287")
 		draw_rect(Rect2(505+x*dx,132-h,dx+0.3,h),color)
-	draw_rect(Rect2(505+left_col*dx,99,64*dx,35),GOLD,false,1.5)
-	draw_circle(Vector2(505+game.base.x*dx,127),3,GOLD)
-const ART = preload("res://generated_images/exec-5c6f6e1d-a961-4405-bc38-17d6d4bdadc7.png")
+	draw_rect(Rect2(505+left_col*dx,99,64*dx,35),GOLD,false,2)
+	draw_rect(Rect2(502+game.base.x*dx,124,6,6),GOLD)
 const INK := Color("#352718")
 const CIN := Color("#a43521")
-const PAPER := Color("#ebd6aa")
-const FRAME := Color("#987246")
+const PAPER := Color("#f0dcae")
+const FRAME := Color("#a9793a")
 var draft := Control.new()
 var seal: Button
 var passage: Button
@@ -83,23 +87,31 @@ var heading: Font
 var choice := ""
 var instruction := ""
 var on_seal: Callable
+var wood_texture: Texture2D
 
 func _stationery() -> void:
-	var img := Image.create(384,256,false,Image.FORMAT_RGB8)
+	# Grain in chunky two-unit pixels, shared by the parchment and the wood.
+	var img := Image.create(192,128,false,Image.FORMAT_RGB8)
+	var planks := Image.create(192,128,false,Image.FORMAT_RGB8)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 731
-	for y in 256:
-		var strip := rng.randf_range(-0.014,0.014)
-		for x in 384:
-			var v := clampf(0.938 + strip + rng.randfn(0,0.038),0.72,1)
+	for y in 128:
+		var strip := rng.randf_range(-0.012,0.012)
+		var grain := rng.randf_range(-0.05,0.05)
+		for x in 192:
+			var v := 0.95+strip
+			if rng.randf() < 0.07:
+				v -= rng.randf_range(0.02,0.08)
 			img.set_pixel(x,y,Color(v,v,v))
+			v = 0.84+grain+0.05*sin(x*0.045+floori(y/32.0)*2.1)
+			if y%32 == 0:
+				v = 0.55
+			planks.set_pixel(x,y,Color(v,v,v))
+	for sheet in [img,planks]:
+		sheet.resize(384,256,Image.INTERPOLATE_NEAREST)
 	paper_texture = ImageTexture.create_from_image(img)
-	heading = font
-	if DisplayServer.get_name() != "headless":
-		var serif := SystemFont.new()
-		serif.font_names = ["Songti SC","STSong","Noto Serif CJK SC","SimSun"]
-		serif.fallbacks = [font]
-		heading = serif
+	wood_texture = ImageTexture.create_from_image(planks)
+	heading = UI.title_font(font)
 	add_child(draft)
 	draft.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	draft.hide()
@@ -199,26 +211,30 @@ func _ink(x: float,y: float,s: String,pt := 17,col := INK) -> void:
 	draw_string(heading,Vector2(x,y),s,HORIZONTAL_ALIGNMENT_LEFT,-1,pt,col)
 
 func _paper(rect: Rect2) -> void:
-	draw_rect(Rect2(rect.position+Vector2(7,9),rect.size),Color(0,0,0,0.48))
-	draw_rect(rect.grow(2),FRAME)
-	draw_texture_rect(paper_texture,rect,true,Color("#f9e6be"))
-	draw_rect(rect.grow(-7),FRAME,false,1)
-	draw_rect(rect.grow(-10),Color(FRAME,0.52),false,1)
-	for y in [rect.position.y+14,rect.end.y-15]:
-		draw_line(Vector2(rect.position.x+10,y),Vector2(rect.end.x-10,y),Color(FRAME,0.3))
+	draw_rect(Rect2(rect.position+Vector2(8,10),rect.size),Color(0,0,0,0.48))
+	draw_rect(rect.grow(4),Color("#5d3f22"))
+	draw_rect(rect.grow(2),Color("#d9a95c"))
+	draw_texture_rect(paper_texture,rect,true,Color("#f6e2b4"))
+	draw_rect(rect.grow(-8),FRAME,false,2)
+	draw_rect(rect.grow(-12),Color(FRAME,0.4),false,2)
+	UI.corners(self,rect.grow(-8),FRAME)
 
 func _art(n: int,rect: Rect2,alpha := 1.0) -> void:
-	var tile := ART.get_size()/Vector2(2,3)
+	var sheet := UI.tex("plates")
+	if sheet == null:
+		return
+	var tile := sheet.get_size()/Vector2(2,3)
 	var src := Rect2(Vector2(n%2,floori(n/2.0))*tile,tile).grow(-5)
 	var h := minf(src.size.y,src.size.x*rect.size.y/rect.size.x)
 	src.position.y += (src.size.y-h)*0.5
 	src.size.y = h
-	draw_texture_rect_region(ART,rect,src,Color(1,1,1,alpha))
+	draw_rect(rect.grow(2),Color("#4a3520"))
+	draw_texture_rect_region(sheet,rect,src,Color(1,1,1,alpha))
 
 func _seal(at: Vector2,scale_factor: float) -> void:
 	draw_set_transform(at,-0.12,Vector2.ONE*scale_factor)
 	draw_rect(Rect2(-38,-38,76,76),CIN,false,4)
-	draw_rect(Rect2(-33,-33,66,66),CIN,false,1)
+	draw_rect(Rect2(-33,-33,66,66),CIN,false,2)
 	for k in 4:
 		_ink(-31+31*(k%2),-4+31*floori(k/2.0),["村","西","印","山"][k],30,CIN)
 	var rng := RandomNumberGenerator.new()
@@ -289,27 +305,114 @@ func _pin_transform(center: Vector2) -> Transform2D:
 	return Transform2D(0,Vector2.ONE*0.8,0,Vector2(40,143)+(center-MAP)*0.8)
 
 func _pin(center: Vector2,kind: int,available: bool) -> void:
-	var tone: Color = G.COLORS[kind] if available else Color("#99988b")
-	draw_circle(center,8.8,BASE)
 	draw_set_transform_matrix(_pin_transform(center))
-	match kind:
-		G.PLANT:
-			draw_colored_polygon(PackedVector2Array([Vector2(-5,3),Vector2(-4,-2),Vector2(0,-5),Vector2(6,-6),Vector2(5,0),Vector2(2,4),Vector2(-3,5)]),tone)
-			draw_line(Vector2(-6,6),Vector2(3,-3),BASE,1.6)
-		G.TRACK:
-			draw_circle(Vector2(0,3),3.8,tone)
-			for toe in [Vector2(-5,-2),Vector2(0,-5),Vector2(5,-2)]:
-				draw_circle(toe,2.1,tone)
-		G.MINERAL:
-			draw_colored_polygon(PackedVector2Array([Vector2(-6,0),Vector2(0,-7),Vector2(6,0),Vector2(0,7)]),tone)
-			draw_line(Vector2(-4,0),Vector2(4,0),BASE,1.6)
-			draw_line(Vector2(-1,0),Vector2(0,6),BASE,1.3)
-		G.RELIC:
-			draw_rect(Rect2(-5,-5,10,10),tone,false,2)
-			draw_circle(Vector2.ZERO,2,tone)
+	draw_rect(Rect2(-12,-10,24,20),BASE)
+	draw_rect(Rect2(-10,-12,20,24),BASE)
+	draw_rect(Rect2(-10,-10,20,20),Color(G.COLORS[kind],0.35) if available else Color("#5b5a54"))
+	UI.icon(self,["herb","track","ore","relic"][kind],Vector2.ZERO,34,Color.WHITE if available else Color(0.6,0.6,0.6))
 	if not available:
-		draw_line(Vector2(-6,6),Vector2(6,-6),Color("#e0cfb5"),1.7)
+		draw_line(Vector2(-8,8),Vector2(8,-8),Color("#e0cfb5"),3)
 	draw_set_transform(Vector2(40,143)-MAP*0.8,0,Vector2(0.8,0.8))
+
+# ---- pixel pieces for the survey map ----
+
+# Ring of square pixels.
+func _ring(center: Vector2, radius: float, color: Color, unit := 2.0) -> void:
+	var n := maxi(12,roundi(TAU*radius/unit))
+	var seen := {}
+	for k in n:
+		var p := (Vector2.from_angle(TAU*k/n)*radius/unit).round()*unit
+		if not seen.has(p):
+			seen[p] = true
+			draw_rect(Rect2(center+p-Vector2.ONE*unit*0.5,Vector2.ONE*unit),color)
+
+# The party stands where it last reported from, never where it is now. What it
+# does there follows the status line, which the player can already read.
+func _party(on: CanvasItem, mark: Vector2) -> void:
+	var t: float = fx.clock
+	var left := clampf(mark.x-44,MAP.x+16,MAP.x+1216-104)
+	var ground := mark.y+9
+	if game.danger() and _on_sheet(M.point(game.face)):
+		# Wait clear of the falling rock, on the village side when there is room.
+		var rock := _at(M.point(game.face)).x+9
+		left = rock-128 if rock-128 > MAP.x+16 else rock+40
+	var digging: bool = game.state==S.WORK and game.gathering<0
+	var homeward: bool = game.state==S.RETURN
+	var marching: bool = homeward or (game.state==S.WORK and game.gathering>=0)
+	# Diggers step to the front while they work.
+	var order := [3,2,0,4,1] if digging else [4,3,2,1,0]
+	for k in 5:
+		var who: int = order[4-k if homeward else k]
+		var foot := Vector2(left+k*22,ground)
+		var row := 1
+		if marching:
+			row = FX.stride(t+who*0.17)
+			foot.y -= UI.ART if row==1 else 0.0
+		elif digging and who in [1,4]:
+			var phase := fposmod(t/FX.SWING+(0.5 if who==4 else 0.0),1.0)
+			row = 4 if FX.struck(phase) else 3
+			UI.sprite(on,"crew",5,5,who+5*row,foot)
+			var hand := foot+Vector2(7 if row==4 else 3,-14)
+			FX.tool(on,hand,phase,3)
+			FX.chips(on,hand+Vector2(13,5),phase,who+floori(t/FX.SWING),Color("9aa7a4"))
+			continue
+		elif game.danger():
+			# Pressed back from the bad roof, glancing up.
+			foot.y -= UI.ART if fposmod(t*1.4+k*0.23,1.0) > 0.8 else 0.0
+		elif fposmod(t*0.5+k*0.2,1.0) > 0.85:
+			foot.y -= UI.ART
+		UI.sprite(on,"crew",5,5,who+5*row,foot,homeward)
+	if game.state==S.REST:
+		FX.fire(on,Vector2(left+122 if left < MAP.x+1070 else left-24,ground),t)
+
+func _hazard(on: CanvasItem) -> void:
+	if not game.danger() or not _on_sheet(M.point(game.face)):
+		return
+	var a := _at(M.point(game.face))
+	on.draw_rect(Rect2(a-Vector2(3,3),Vector2(25,25)),RUST,false,3)
+	var since: float = fx.clock-crash
+	if game.state == S.CRACK:
+		var glow := RUST.lerp(Color("fff0b8"),0.5+0.5*sin(fx.clock*6.0))
+		on.draw_polyline(PackedVector2Array([a+Vector2(4,-17),a+Vector2(12,-10),a+Vector2(6,-5),a+Vector2(12,3)]),glow,3)
+		on.draw_polyline(PackedVector2Array([a+Vector2(12,-10),a+Vector2(19,-14),a+Vector2(24,-9)]),glow,2)
+		FX.trickle(on,a+Vector2(9,4),fx.clock)
+	else:
+		if since >= FX.FALL:
+			_rubble(on,a)
+		if since < FX.SETTLE:
+			FX.rockfall(on,a+Vector2(9,11),since,Color("9a6a52"))
+
+# Figures and falling rock live on their own small canvas above the map.
+var fx := FX.new()
+var crash := -100.0
+var fx_state := S.UNSURVEYED
+
+func _setup_fx() -> void:
+	add_child(fx)
+	move_child(fx,0)
+	fx.position = Vector2(40,143)
+	fx.size = Vector2(973,486)
+	fx.frozen = func(): return paused
+	fx.paint = _draw_fx
+
+func _draw_fx(on: CanvasItem) -> void:
+	if game.state != fx_state:
+		if game.state == S.BLOCKED:
+			crash = fx.clock
+		fx_state = game.state
+	var shake := Vector2.ZERO
+	var since: float = fx.clock-crash
+	if since > FX.FALL-0.2 and since < FX.FALL+0.35:
+		shake = Vector2(sin(since*90.0),cos(since*71.0))*4.0*(1.0-(since-FX.FALL+0.2)/0.55)
+	on.draw_set_transform(-MAP*0.8+shake.round(),0,Vector2(0.8,0.8))
+	if game.village and game.village.away and _on_sheet(game.reported):
+		_party(on,_at(game.reported)+Vector2(9,9))
+	_hazard(on)
+
+# The order scroll, journal and tooltips are painted by this node, under its
+# children, so the figures step aside while one of them is open.
+func _fx_shown() -> bool:
+	return tools.visible and not draft.visible and not book.visible and not finale.visible and not _show_site(hover)
 
 func _site_tip(i: int) -> void:
 	var site: Dictionary = game.resources.known[i]
@@ -332,6 +435,7 @@ func _site_tip(i: int) -> void:
 
 func _ready() -> void:
 	font = preload("res://sandbox.gd").get_ui_font()
+	_setup_fx()
 	add_child(tools)
 	tools.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_stationery()
@@ -341,6 +445,8 @@ func _ready() -> void:
 		b.add_theme_font_size_override("font_size",13)
 		b.size.y = 34
 		b.add_theme_color_override("font_color",G.COLORS[k-1] if k in [1,2,3,4] else PAPER)
+		if k in [1,2,3,4]:
+			UI.skin(b,Color(G.COLORS[k-1]).darkened(0.78),Color(G.COLORS[k-1]).darkened(0.35))
 		filters.append(b)
 	_filter(-1)
 	plan_btn = _button(tools, "常规", 588, 32, 91, _plan)
@@ -367,6 +473,8 @@ func _ready() -> void:
 		safety.append(b)
 	camp = _button(tools,"就地扎营",72,724,142,_camp)
 	camp.tooltip_text = "送达时在山内落脚。新建消耗 4 木、2 粮，重用只需 2 粮。每趟限一次，SAN +30，最多恢复至 80。"
+	camp.icon = UI.icon_tex("tent",20)
+	fast.icon = UI.icon_tex("letter",20)
 	release = _button(tools,"交给队长",224,724,112,_release)
 	release.tooltip_text = "结束等待，由队长按原计划返村。"
 	_setup_book()
@@ -383,16 +491,8 @@ func _button(parent: Control, title: String, x: int, y: int, width: int, action:
 	b.add_theme_font_override("font", font)
 	b.add_theme_font_size_override("font_size", 16)
 	b.add_theme_color_override("font_color", GOLD if x == 471 else TEXT)
-	var style := StyleBoxFlat.new()
-	style.bg_color = CIN if title in ["落印发令","向东推进","就地扎营","清理碎石"] else Color("#39372c")
-	style.border_color = Color("#ae8756")
-	style.set_border_width_all(1)
-	for key in ["hover","pressed","disabled"]:
-		var alt := style.duplicate() as StyleBoxFlat
-		alt.bg_color = {"hover":Color("#81633e"),"pressed":CIN,"disabled":Color("#423f39")}[key]
-		b.add_theme_stylebox_override(key,alt)
-	style.set_corner_radius_all(2)
-	b.add_theme_stylebox_override("normal", style)
+	var strong := title in ["落印发令","向东推进","就地扎营","清理碎石"]
+	UI.skin(b,UI.RED if strong else UI.WOOD_HI,Color("#d98a52") if strong else UI.BRONZE)
 	b.pressed.connect(action)
 	parent.add_child(b)
 	return b
@@ -703,12 +803,18 @@ func _at(p: Vector2i) -> Vector2:
 
 
 func _draw() -> void:
+	fx.visible = _fx_shown()
 	if not font or (direct and direct.visible):
 		return
 	draw_rect(Rect2(Vector2.ZERO,size),BASE)
-	draw_texture_rect(paper_texture,Rect2(0,0,1360,800),true,Color("#302820"))
-	draw_line(Vector2(28,88),Vector2(1332,88),FRAME,2)
-	_ink(38,54,"愚公移山",32,GOLD)
+	draw_texture_rect(wood_texture,Rect2(0,0,1360,800),true,Color("#3a2b23"))
+	draw_rect(Rect2(8,8,1344,784),UI.BRONZE_LO,false,2)
+	UI.corners(self,Rect2(8,8,1344,784),UI.BRONZE)
+	draw_rect(Rect2(28,87,1304,2),FRAME)
+	draw_string(heading,Vector2(40,58),"愚公移山",HORIZONTAL_ALIGNMENT_LEFT,-1,34,Color(0,0,0,0.6))
+	_ink(38,56,"愚公移山",34,GOLD)
+	for x in [196,372]:
+		draw_rect(Rect2(x,30,2,44),UI.BRONZE_LO)
 	_label(211,43,"西山村    /    双岫关",15,TEXT)
 	if game.village:
 		_label(211,68,game.village.date_text(),14,GOLD)
@@ -716,24 +822,33 @@ func _draw() -> void:
 	_label(386,71,"暂停中" if paused else F.STATUS[game.state],14,JADE)
 	_ink(42,121,"物产",19,PAPER)
 	_strip()
-	draw_rect(Rect2(37,140,979,493),FRAME,false,2)
+	draw_rect(Rect2(36,139,981,494),UI.BRONZE_LO)
+	draw_rect(Rect2(38,141,977,490),Color("#d9a95c"))
+	draw_rect(Rect2(40,143,973,486),Color("#14272b"))
+	var painting := UI.tex("mountain")
+	if painting:
+		# The painting is wider than the window and drifts slowly as the map scrolls.
+		var whole := painting.get_size()
+		var part := Vector2(973/UI.ART,whole.y)
+		var drift := (whole.x-part.x)*left_col/float(M.WIDTH-64)
+		draw_texture_rect_region(painting,Rect2(40,143,973,486),Rect2(Vector2(drift,0),part))
+		draw_rect(Rect2(40,143,973,486),Color(0.02,0.07,0.09,0.42))
+	draw_rect(Rect2(40,143,973,16),Color(0.02,0.07,0.09,0.5))
 	draw_set_transform(Vector2(40,143)-MAP*0.8,0,Vector2(0.8,0.8))
-	draw_rect(Rect2(MAP,Vector2(1216,608)),Color("#202f2c"))
-	_art(0,Rect2(MAP,Vector2(1216,608)),0.17)
 	# The map consumes only delivered records and the coarse field sketch.
 	for x in range(left_col,left_col+64):
 		if x % 4 == 0:
-			draw_line(_at(Vector2i(x,0)),_at(Vector2i(x,32)),Color("#89a79a",0.16))
-			_label(74+(x-left_col)*TILE,119,str(x),12,MUTED)
+			draw_line(_at(Vector2i(x,0)),_at(Vector2i(x,32)),Color("#b8d4cc",0.17))
+			_label(74+(x-left_col)*TILE,119,str(x),13,TEXT)
 		if x < game.outline.size():
 			var y := game.outline[x]
-			draw_rect(Rect2(_at(Vector2i(x,0)),Vector2(TILE,y*TILE)),Color("#96b19e",0.15))
-			draw_line(_at(Vector2i(x,y)), _at(Vector2i(x+1,y)), MUTED, 2)
+			draw_rect(Rect2(_at(Vector2i(x,0)),Vector2(TILE,y*TILE)),Color("#a9cfc9",0.1))
+			draw_line(_at(Vector2i(x,y)), _at(Vector2i(x+1,y)), RIDGE, 3)
 			if x>left_col:
-				draw_line(_at(Vector2i(x,game.outline[x-1])), _at(Vector2i(x,y)), MUTED, 2)
+				draw_line(_at(Vector2i(x,game.outline[x-1])), _at(Vector2i(x,y)), RIDGE, 3)
 	for y in range(0,32,4):
 		_label(44,119+y*TILE,str(y),13,MUTED)
-		draw_line(_at(Vector2i(left_col,y)),_at(Vector2i(left_col+64,y)),Color("#89a79a",0.16))
+		draw_line(_at(Vector2i(left_col,y)),_at(Vector2i(left_col+64,y)),Color("#b8d4cc",0.17))
 	if not game.victory and (game.state == S.READY or game.can_send()):
 		for x in range(left_col,left_col+64):
 			var dy := game.limit() - absi(x - game.base.x)
@@ -741,47 +856,50 @@ func _draw() -> void:
 				continue
 			var top := maxi(0, game.base.y - dy)
 			var bottom := mini(30, game.base.y + dy)
-			draw_rect(Rect2(_at(Vector2i(x,top)),Vector2(TILE,(bottom-top+1)*TILE)), Color(JADE,0.13))
+			draw_rect(Rect2(_at(Vector2i(x,top)),Vector2(TILE,(bottom-top+1)*TILE)), Color(GLOW,0.15))
 			for y in [top,bottom]:
-				draw_circle(_at(Vector2i(x,y))+Vector2(9,9),2,JADE)
+				draw_rect(Rect2(_at(Vector2i(x,y))+Vector2(7,7),Vector2(5,5)),GLOW)
 	for i in M.COUNT:
 		var k := game.records[i]
 		if k < 0 or not _on_sheet(M.point(i)):
 			continue
 		var cell := _at(M.point(i))
-		draw_rect(Rect2(cell,Vector2(18,18)), M.COLORS[k] if k else Color("#448b7e"))
-		if not k:
-			draw_circle(cell + Vector2(9,9),2,JADE)
+		draw_texture_rect(UI.rock(k,M.COLORS[k]),Rect2(cell,Vector2(19,19)),false)
 	for p in game.roads:
 		if not _on_sheet(p) or game.records[M.index(p)] != 0:
 			continue
 		var center := _at(p)+Vector2(9,9)
 		for d in [Vector2i.RIGHT,Vector2i.DOWN]:
 			if _on_sheet(p+d) and game.roads.has(p+d) and game.records[M.index(p+d)] == 0:
-				draw_line(center,center+Vector2(d)*TILE,Color("#d2bd86"),4)
+				draw_line(center,center+Vector2(d)*TILE,Color("#7d5a30"),6)
+				draw_line(center,center+Vector2(d)*TILE,Color("#e3c07a"),3)
 	for p in game.camps:
 		if not _on_sheet(p): continue
 		var center := _at(p)+Vector2(9,9)
-		draw_circle(center,12,BASE)
-		draw_colored_polygon(PackedVector2Array([center+Vector2(-9,6),center+Vector2(0,-9),center+Vector2(9,6)]),GOLD)
-		draw_line(center+Vector2(0,6),center,BASE,3)
+		draw_rect(Rect2(center-Vector2(14,12),Vector2(28,24)),BASE)
+		draw_rect(Rect2(center-Vector2(14,12),Vector2(28,24)),UI.BRONZE,false,2)
+		UI.icon(self,"tent",center,26)
 	for i in game.team.mountain.arches:
 		if not _on_sheet(M.point(i)) or game.records[i] != 0:
 			continue
 		var a := _at(M.point(i))
-		draw_polyline(PackedVector2Array([a+Vector2(3,17),a+Vector2(3,4),a+Vector2(15,4),a+Vector2(15,17)]),GOLD,3)
+		for part in [Rect2(2,4,4,15),Rect2(13,4,4,15),Rect2(0,1,19,5)]:
+			draw_rect(Rect2(a+part.position,part.size),Color("#6b4423"))
+			draw_rect(Rect2(a+part.position,Vector2(part.size.x,2)),GOLD)
 	for i in game.debris:
 		if _on_sheet(M.point(i)) and game.records[i] == M.CellKind.RUBBLE:
-			_rubble(_at(M.point(i)))
+			_rubble(self,_at(M.point(i)))
 	var home := _at(E.HOME)
 	if _on_sheet(E.HOME):
-		draw_rect(Rect2(home,Vector2(19,19)),GOLD,false,2)
-		_label(home.x-32,582,"西山村",16,GOLD)
+		_ring(home+Vector2(9,9),21,GLOW)
+		draw_rect(Rect2(home+Vector2(1,1),Vector2(17,17)),GOLD,false,3)
+		draw_rect(Rect2(home+Vector2(7,7),Vector2(5,5)),GOLD)
+		_label(home.x-32,572,"西山村",16,GOLD)
 	if _on_sheet(E.GOAL.position):
 		draw_rect(Rect2(_at(E.GOAL.position),Vector2(E.GOAL.size)*TILE),JADE,false,2)
 		_label(_at(E.GOAL.position).x-9,547,"东麓",16,JADE)
 	if game.state==S.READY and _on_sheet(game.base):
-		draw_arc(_at(game.base)+Vector2(9,9),11,0,TAU,32,JADE,2)
+		_ring(_at(game.base)+Vector2(9,9),13,GLOW,3)
 	for id in game.discoveries:
 		if not id is int: continue
 		var loc: Vector2i = game.discoveries[id]
@@ -790,33 +908,29 @@ func _draw() -> void:
 		var at := _at(loc)
 		var tag := Vector2(clampf(at.x,74,1208),165+32*(id%3))
 		draw_dashed_line(tag+Vector2(36,4),at+Vector2(9,9),Color(z.color,0.65),1,6)
-		draw_rect(Rect2(tag-Vector2(3,18),Vector2(73,24)),BASE)
+		draw_style_box(UI.plate(BASE,Color(z.color).lightened(0.1)),Rect2(tag-Vector2(8,21),Vector2(84,30)))
 		_label(tag.x+4,tag.y,z.name,17,Color(z.color).lightened(0.45))
 	if _on_sheet(game.goal) and game.goal != E.NONE and not game.investigating:
 		var mark := _at(game.goal)+Vector2(9,9)
-		draw_circle(mark,14,GOLD,false,2)
-		draw_circle(mark,3,GOLD)
+		_ring(mark,16,GOLD,3)
+		draw_rect(Rect2(mark-Vector2(3,3),Vector2(6,6)),GOLD)
 	elif left_col==0 and game.state == S.READY and game.journals.is_empty():
 		draw_dashed_line(home+Vector2(22,9),_at(Vector2i(10,26))+Vector2(9,9),GOLD,2,7)
 	for i in game.old_ledges:
 		if _on_sheet(M.point(i)) and game.records[i]>0:
-			draw_arc(_at(M.point(i))+Vector2(9,9),8,0,TAU,16,GOLD,2)
+			_ring(_at(M.point(i))+Vector2(9,9),9,GOLD,3)
 	if game.village and game.village.away and _on_sheet(game.reported):
 		var mark := _at(game.reported)+Vector2(9,9)
-		draw_circle(mark,24,Color(JADE,0.18))
-		draw_arc(mark,24,0,TAU,40,JADE,2)
-		draw_circle(mark,5,JADE)
+		draw_circle(mark,24,Color(GLOW,0.16))
+		_ring(mark,24,GLOW,3)
+		if not fx.visible:
+			_party(self,mark)
 		if game.pending != E.NONE and _on_sheet(game.pending):
 			var dest := _at(game.pending)+Vector2(9,9)
 			draw_dashed_line(mark,dest,GOLD,2,6)
 			draw_rect(Rect2(dest-Vector2(7,7),Vector2(14,14)),GOLD,false,2)
-	if game.danger() and _on_sheet(M.point(game.face)):
-		var a := _at(M.point(game.face))
-		draw_rect(Rect2(a-Vector2(3,3),Vector2(25,25)),RUST,false,3)
-		if game.state == S.CRACK:
-			draw_polyline(PackedVector2Array([a+Vector2(4,-17),a+Vector2(12,-10),a+Vector2(6,-5),a+Vector2(12,3)]),RUST,3)
-		else:
-			_rubble(a)
+	if not fx.visible:
+		_hazard(self)
 	for i in game.resources.known:
 		var p := M.point(i)
 		if _on_sheet(p) and _show_site(i) and game.face!=i:
@@ -921,6 +1035,7 @@ func _draw_dispatch() -> void:
 			plan_text = "出发需 55 SAN、5 粮    ·    到前线约够凿 %d 格坚岩%s"%[now.cells,"，宜先休整" if now.tired else ""]
 		_label(42,700,"队长 %s   /   五人    ·    最低 SAN %s%d    ·    %s"%[v.people[v.crew[0]].name,"" if ready else "约 ",roundi(san),plan_text],15,PAPER)
 
-func _rubble(a: Vector2) -> void:
-	for offset in [Vector2(5,13),Vector2(13,13),Vector2(9,6)]:
-		draw_circle(a+offset,4,RUST)
+func _rubble(on: CanvasItem, a: Vector2) -> void:
+	for part in [Rect2(1,11,8,7),Rect2(10,10,8,8),Rect2(5,3,9,8)]:
+		on.draw_rect(Rect2(a+part.position,part.size),Color("#7a3a24"))
+		on.draw_rect(Rect2(a+part.position,part.size-Vector2(2,2)),RUST)

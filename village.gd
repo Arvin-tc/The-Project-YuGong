@@ -1,12 +1,13 @@
 extends "res://village_art.gd"
 
-const DARK := Color("#192f31")
-const PANEL := Color("#244242")
-const GOLD := Color("#ffd487")
+const DARK := Color("#10282a")
+const PANEL := Color("#1d3d3b")
+const GOLD := Color("#ffd166")
 const PALE := Color("#fff6d9")
 const JADE := Color("#98e1ba")
 const SOFT := Color("#bfd1c7")
 var font: Font
+var heading: Font
 var mountain = preload("res://command.tscn").instantiate()
 var mode := ""
 var buttons: Array = []
@@ -23,6 +24,7 @@ var scenery_key := []
 
 func _ready() -> void:
 	font = preload("res://sandbox.gd").get_ui_font()
+	heading = UI.title_font(font)
 	mountain.game.village = v
 	mountain.hide()
 	add_child(mountain)
@@ -47,7 +49,7 @@ func _process(_delta: float) -> void:
 	scenery.visible = not mountain.visible
 	if not mountain.visible:
 		queue_redraw()
-		var key := [v.season(),v.land.size()]
+		var key: Array = scenery.scenery_state()
 		if key != scenery_key:
 			scenery_key = key
 			scenery.queue_redraw()
@@ -118,7 +120,7 @@ func _gui_input(e: InputEvent) -> void:
 		if i<0:
 			for j in v.sites.size():
 				var center := screen(v.sites[j].p)
-				if Rect2(center-Vector2(28,45),Vector2(56,44)).has_point(mouse):
+				if Rect2(center-Vector2(30,58),Vector2(60,58)).has_point(mouse):
 					i=j
 		if i>=0:
 			_detail(i)
@@ -157,21 +159,23 @@ func _job(id: int) -> void:
 	var dest := chosen if v.people[id].job != chosen else -1
 	note = "岗位已更新" if v.assign(id,dest) else "岗位已满或居民正在远征"
 
-func _rect(r: Rect2,c: Color,rad := 7) -> void:
-	var style := StyleBoxFlat.new()
-	style.bg_color = c
-	style.set_corner_radius_all(rad)
-	draw_style_box(style,r)
+func _rect(r: Rect2,c: Color) -> void:
+	draw_style_box(UI.plate(c,UI.BRONZE_LO),r)
+
+func _title(x: int,y: int,t: String,sz: int) -> void:
+	draw_string(heading,Vector2(x+2,y+2),t,HORIZONTAL_ALIGNMENT_LEFT,-1,sz,Color(0,0,0,0.5))
+	draw_string(heading,Vector2(x,y),t,HORIZONTAL_ALIGNMENT_LEFT,-1,sz,GOLD)
 
 func _txt(x: int,y: int,t: String,sz:=17,c:=PALE) -> void:
 	draw_string(font,Vector2(x,y),t,HORIZONTAL_ALIGNMENT_LEFT,-1,sz,c)
 
 func _button(x:int,y:int,w:int,h:int,t:String,cb:Callable,accent:=false,sz:=17) -> void:
 	var r := Rect2(x,y,w,h)
-	var col := GOLD if accent else Color("#385957")
-	if r.has_point(mouse):
-		col = col.lightened(0.15)
-	_rect(r,col)
+	var col := UI.GOLD if accent else UI.TEAL
+	var lit := r.has_point(mouse)
+	if lit:
+		col = col.lightened(0.14)
+	draw_style_box(UI.plate(col,UI.GOLD if lit else (UI.GOLD_LO if accent else UI.TEAL_HI.lightened(0.12))),r)
 	draw_string(font,Vector2(x,y+h/2+sz*0.37),t,HORIZONTAL_ALIGNMENT_CENTER,w,sz,DARK if accent else PALE)
 	buttons.append([r,cb])
 
@@ -192,23 +196,24 @@ func _draw() -> void:
 	if mountain.visible or not font:
 		return
 	draw_map()
-	draw_rect(Rect2(0,0,1360,78),DARK)
-	_txt(34,35,"西 山 村",25,GOLD)
-	_txt(34,60,"愚公移山   /   村庄经营",14,SOFT)
+	UI.bar(self,Rect2(0,0,1360,78),DARK)
+	_title(38,36,"西山村",27)
+	_txt(38,61,"愚公移山   /   村庄经营",14,SOFT)
 	for j in 5:
 		var x := 215+j*148
-		var col: Color = [GOLD,Color("#e3b888"),Color("#b9ced7"),Color("#eddb77"),JADE][j]
-		diamond(Vector2(x,39),10,12,col.to_html())
-		_txt(x+20,31,"人口 / 床位" if j==4 else V.GOODS[j],14,SOFT)
-		_txt(x+20,59,"%d / %d"%[v.people.size(),v.capacity()] if j==4 else str(v.stock[j]),23,col)
-	_txt(971,31,"山铁",14,SOFT)
-	_txt(971,59,str(v.ore),23,GOLD)
+		var col: Color = [GOLD,Color("#e9c08d"),Color("#d3dfe2"),Color("#f3dc6b"),JADE][j]
+		UI.icon(self,UI.ICONS[j],Vector2(x+3,40),36)
+		_txt(x+28,31,"人口 / 床位" if j==4 else V.GOODS[j],14,SOFT)
+		_txt(x+28,59,"%d / %d"%[v.people.size(),v.capacity()] if j==4 else str(v.stock[j]),23,col)
+	UI.icon(self,"iron",Vector2(950,40),36)
+	_txt(975,31,"山铁",14,SOFT)
+	_txt(975,59,str(v.ore),23,GOLD)
 	var winter_need := ceili(v.people.size()*1.25*V.DAYS)
 	_txt(1034,31,"整冬口粮",14,SOFT)
 	_txt(1034,59,str(winter_need),23,JADE if v.stock[3]>=winter_need else GOLD)
 	_button(1122,19,90,40,"继续" if mountain.paused else "暂停",mountain._pause)
 	_button(1224,19,98,40,"%d×"%mountain.speed,mountain._speed)
-	draw_rect(Rect2(0,689,1360,111),DARK)
+	UI.bar(self,Rect2(0,689,1360,111),DARK)
 	_txt(34,719,"断粮 · 士气下降，通勤减速" if v.hunger>0 else v.last_report,16,GOLD if v.hunger>0 else JADE)
 	_txt(34,757,v.date_text(),18,GOLD)
 	_txt(34,782,"停时" if mountain.paused else "今日收粮 %d · 日耗 %.0f"%[v.today_food,v.daily_need()],14,SOFT)
@@ -247,10 +252,10 @@ func _draw() -> void:
 		_txt(512,115,"%s   Lv.%d    ·    %s"%[V.TYPES[b.kind],b.level,_describe(b.kind,b.level)])
 
 func _modal() -> void:
-	draw_rect(Rect2(0,0,1360,800),Color("0b191db3"))
-	_rect(Rect2(102,62,1156,674),DARK,16)
+	draw_rect(Rect2(0,0,1360,800),Color("08151ac0"))
+	UI.panel(self,Rect2(102,62,1156,674),DARK)
 	var titles := {"build":"营建新屋","list":"建筑一览","detail":"建筑管理","crew":"挖掘队编制","staff":"安排岗位"}
-	_txt(144,111,titles[mode],26,GOLD)
+	_title(144,111,titles[mode],28)
 	_button(1145,81,76,39,"关闭",_close)
 	match mode:
 		"build":
@@ -259,7 +264,7 @@ func _modal() -> void:
 				var x := 143+k%3*364
 				var y := 152+floori(k/3.0)*267
 				_rect(Rect2(x,y,345,244),PANEL)
-				building(Vector2(x+77,y+90),k,1)
+				building(Vector2(x+77,y+103),k,1)
 				_txt(x+142,y+55,V.TYPES[k],22)
 				_txt(x+142,y+91,_describe(k,1),15,JADE)
 				_txt(x+35,y+149,_cost(V.PRICE[k])+("  铁 2" if k==1 else ""),16,GOLD)
@@ -293,7 +298,7 @@ func _detail_panel() -> void:
 	var home: bool = b.kind==0
 	var occupants := v.occupants(chosen,home)
 	_rect(Rect2(145,151,320,409),PANEL)
-	draw_set_transform(Vector2(304,338),0,Vector2(2.4,2.4))
+	draw_set_transform(Vector2(304,330),0,Vector2(2.4,2.4))
 	building(Vector2.ZERO,b.kind,b.level)
 	draw_set_transform(Vector2.ZERO,0,Vector2.ONE)
 	_txt(200,442,"%s    Lv.%d"%[V.TYPES[b.kind],b.level],26,GOLD)
@@ -352,7 +357,7 @@ func _roster() -> void:
 			_txt(x+16,165,"队长" if j==0 else "席位 %02d"%(j+1),14,color)
 			_txt(x+16,204,p.name,24,color)
 			_txt(x+16,241,"%s    挖掘 %d"%[V.SKILL[p.skill],p.dig],16,color)
-			draw_set_transform(Vector2(x+155,214),0,Vector2.ONE*1.9)
+			draw_set_transform(Vector2(x+160,226),0,Vector2.ONE*2)
 			walker({"id":p.id,"location":Vector2.ONE,"walking":false},true)
 			draw_set_transform(Vector2.ZERO,0,Vector2.ONE)
 		_txt(147,692,"开挖力 %d   ·   传令 %d 拍   ·   队长知识影响返程时机 · 五人离岗"%[v.dig_rate(draft),v.relay(draft)],17,JADE)
